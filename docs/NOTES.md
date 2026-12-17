@@ -6,6 +6,7 @@ Timestamped lines, newest at the bottom (IST). Format: `HH:MM what happened → 
 - 14:20 Repo created; first commit (CLAUDE.md, R4 hook and settings, shared types and API contract, folder skeleton).
 - 15:19 A: /core set up (TypeScript + vitest) and keywordFill done with a 41-case test table. Rule not in CLAUDE.md: when a note matches several categories, family > child > woman (reporter still confirms).
 - 15:34 A: merging done (addReport + splitGroup, 150 m / 30 min counted from the spot's latest report, §16 example reproduces). Crew count moved to the bed-holds step (needs shelters).
+- 15:39 Root skeleton (Next.js 16 + Amplify Gen 2). An empty `defineBackend({})` synthesises a stack with no resources, which CloudFormation rejects → added Cognito auth so `main` always deploys. `/core` is imported as `@core` via tsconfig paths in both Next and the Lambda bundler (esbuild).
 - 15:45 A: PR #1 review → "chot" matched "chota/choti" (small) and flagged injured (+20 risk, call 112) → "chot" now matches as a whole word only. Added chhote/chhoti/bachchi → child, akeli ladki → woman. Woman + child in one note → family.
 - 15:47 A: "choti ladki" (small girl) → child, also when followed by "akeli" (a girl on her own, not woman + child = family). Only the whole word "chot" means injured.
 - 16:12 A: spot ids `spot-N` restarted every night → would collide in B's Spot table across nights/replays (#3) → NightState now carries a `night` key (same as Event.night) and ids are `<night>:spot-<n>`.
