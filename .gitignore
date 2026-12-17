@@ -2,3 +2,6 @@ amplify_outputs.json
 .amplify/
 node_modules/
 .env*
+.next/
+next-env.d.ts
+*.tsbuildinfo
