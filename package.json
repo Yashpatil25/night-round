@@ -28,5 +28,9 @@
     "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "@aws-cdk/toolkit-lib": "^1.40.0",
+    "@opentelemetry/core": "^2.0.0"
   }
 }
