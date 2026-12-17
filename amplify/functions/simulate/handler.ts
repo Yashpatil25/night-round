@@ -52,7 +52,9 @@ export function makeHandler(deps: Deps) {
   }
 
   async function run(date: string, seed: number, strategy: Strategy, edits: Edit[], shelters: Shelter[], key: string): Promise<Required<Cached>> {
-    const out = deps.engine.run({ night: replayNight(date, seed), date, seed, strategy, shelters, edits });
+    // A replay starts with no holds or check-ins: tonight's live counts are not in the cache key, so the engine must not see them.
+    const fresh = shelters.map((s) => ({ ...s, held: 0, checkedIn: 0 }));
+    const out = deps.engine.run({ night: replayNight(date, seed), date, seed, strategy, shelters: fresh, edits });
     const value = { engine: deps.engine.version, computedAt: deps.now().toISOString(), metrics: out.metrics, timeline: out.timeline };
     const expiresAt = edits.length ? Math.floor(deps.now().getTime() / 1000) + EDITED_TTL_S : undefined;
     await deps.cache.put(key, value, expiresAt);

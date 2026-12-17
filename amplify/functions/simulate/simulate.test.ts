@@ -214,6 +214,18 @@ test('public API key: the slot is taken before running, so a failed run still us
   assert.equal(slots.get('2026-12-17'), 1);
 });
 
+test('replays ignore tonight\'s live bed counts: the engine sees held 0 and checkedIn 0 (they are not in the cache key)', async () => {
+  const seen: Shelter[][] = [];
+  const spy: Simulator = { version: 'spy-1', run: (i) => (seen.push(i.shelters), stubSimulator.run(i)) };
+  const live = [shelter('NS113', { held: 7, checkedIn: 3 }), shelter('NS099', { held: 2 })];
+  const { h } = setup(spy, live);
+  await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr' }, identity: DESK });
+  await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [2] }, identity: DESK });
+  assert.equal(seen.length, 3);
+  for (const shelters of seen) assert.ok(shelters.every((s) => s.held === 0 && s.checkedIn === 0));
+  assert.equal(live[0].held, 7, 'the loaded rows themselves are not changed');
+});
+
 test('istDay: the cap resets at midnight IST, not UTC', () => {
   assert.equal(istDay(new Date('2026-12-17T18:29:59Z')), '2026-12-17');
   assert.equal(istDay(new Date('2026-12-17T18:30:00Z')), '2026-12-18');
