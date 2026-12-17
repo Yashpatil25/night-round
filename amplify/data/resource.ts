@@ -1,7 +1,66 @@
 import { a, defineData, type ClientSchema } from '@aws-amplify/backend';
+import { mutations } from '../functions/mutations/resource';
 
 // Mirrors shared/types.ts. Clients only READ these tables: every write goes through B's
 // custom mutations (Lambda, DynamoDB conditional writes on `version`), so model mutations are off.
+
+// Fields shared by each model and its *Row custom type (a custom type can't reference a model,
+// and the onChange subscription payload must be a custom type).
+const spotFields = {
+  night: a.string().required(), // night key, e.g. "2026-01-06"; spot ids are night-scoped ("2026-01-06:spot-1")
+  lat: a.float().required(),
+  lng: a.float().required(),
+  place: a.string().required(),
+  groups: a.ref('Group').required().array().required(),
+  risk: a.ref('Risk').required(),
+  status: a.ref('SpotStatus').required(),
+  alert: a.ref('Alert').required(),
+  vanId: a.id(),
+  offeredAt: a.datetime(),
+  reofferCount: a.integer().required(),
+  statusLine: a.string().required(),
+  createdAt: a.datetime().required(),
+  lastReportAt: a.datetime().required(),
+  version: a.integer().required(),
+  synthetic: a.boolean().required(),
+};
+const shelterFields = {
+  // id is the DUSIB NS code, e.g. "NS011"
+  name: a.string().required(),
+  lat: a.float().required(),
+  lng: a.float().required(),
+  capacity: a.integer().required(),
+  type: a.ref('ShelterType').required(),
+  typeSource: a.ref('TypeSource').required(),
+  lastNightOccupied: a.integer().required(),
+  occupancyDate: a.date().required(),
+  held: a.integer().required(),
+  checkedIn: a.integer().required(),
+  coordSource: a.string().required(), // 'location-service' | 'manual' (a hyphen isn't a valid GraphQL enum value)
+  version: a.integer().required(),
+};
+const vanFields = {
+  lat: a.float().required(),
+  lng: a.float().required(),
+  seats: a.integer().required(),
+  onboard: a.integer().required(),
+  status: a.ref('VanStatus').required(),
+  spotId: a.id(),
+  version: a.integer().required(),
+};
+const eventFields = {
+  night: a.string().required(), // replay/live night key, e.g. "2026-01-06"
+  t: a.datetime().required(),
+  kind: a.string().required(),
+  service: a.string().required(),
+  text: a.string().required(),
+  spotId: a.id(),
+  vanId: a.id(),
+  shelterId: a.id(),
+  synthetic: a.boolean().required(),
+};
+const row = { id: a.id().required(), createdAt: a.datetime().required(), updatedAt: a.datetime().required() };
+
 const schema = a.schema({
   Category: a.enum(['man', 'woman', 'child', 'family']),
   ShelterType: a.enum(['men', 'women', 'family', 'special']),
@@ -9,6 +68,7 @@ const schema = a.schema({
   SpotStatus: a.enum(['open', 'offered', 'assigned', 'picked', 'inside', 'empty', 'declined']),
   Alert: a.enum(['none', 'amber', 'red_no_van', 'red_no_bed']),
   VanStatus: a.enum(['idle', 'offered', 'toSpot', 'toShelter', 'blocked']),
+  Outcome: a.enum(['inside', 'refused', 'hospital', 'not_found']),
 
   ReportFlags: a.customType({
     elderly: a.boolean().required(),
@@ -53,76 +113,79 @@ const schema = a.schema({
     .authorization((allow) => [allow.groups(['desk']).to(['read'])]),
 
   Spot: a
-    .model({
-      lat: a.float().required(),
-      lng: a.float().required(),
-      place: a.string().required(),
-      groups: a.ref('Group').required().array().required(),
-      risk: a.ref('Risk').required(),
-      status: a.ref('SpotStatus').required(),
-      alert: a.ref('Alert').required(),
-      vanId: a.string(),
-      offeredAt: a.datetime(),
-      reofferCount: a.integer().required(),
-      statusLine: a.string().required(),
-      createdAt: a.datetime().required(),
-      lastReportAt: a.datetime().required(),
-      version: a.integer().required(),
-      synthetic: a.boolean().required(),
-    })
+    .model(spotFields)
     .disableOperations(['mutations', 'subscriptions'])
     .authorization((allow) => [allow.groups(['desk', 'van']).to(['read'])]),
 
   Shelter: a
-    .model({
-      // id is the DUSIB NS code, e.g. "NS011"
-      name: a.string().required(),
-      lat: a.float().required(),
-      lng: a.float().required(),
-      capacity: a.integer().required(),
-      type: a.ref('ShelterType').required(),
-      typeSource: a.ref('TypeSource').required(),
-      lastNightOccupied: a.integer().required(),
-      occupancyDate: a.date().required(),
-      held: a.integer().required(),
-      checkedIn: a.integer().required(),
-      coordSource: a.string().required(), // 'location-service' | 'manual' (a hyphen isn't a valid GraphQL enum value)
-      version: a.integer().required(),
-    })
+    .model(shelterFields)
     .disableOperations(['mutations', 'subscriptions'])
     // Shelter capacities are public DUSIB data.
     .authorization((allow) => [allow.groups(['desk', 'van']).to(['read']), allow.publicApiKey().to(['read'])]),
 
   Van: a
-    .model({
-      lat: a.float().required(),
-      lng: a.float().required(),
-      seats: a.integer().required(),
-      onboard: a.integer().required(),
-      status: a.ref('VanStatus').required(),
-      spotId: a.id(),
-      version: a.integer().required(),
-    })
+    .model(vanFields)
     .disableOperations(['mutations', 'subscriptions'])
     .authorization((allow) => [allow.groups(['desk', 'van']).to(['read'])]),
 
   // Event log for /desk. `service` names the AWS service that did it (R8 "How this runs on AWS").
-  // Not in shared/types.ts yet: to be proposed there in a separate PR (R7).
+  // Mirrors `Event` in shared/types.ts (PR #4).
   Event: a
-    .model({
-      night: a.string().required(), // replay/live night key, e.g. "2026-01-06"
-      t: a.datetime().required(),
-      kind: a.string().required(),
-      service: a.string().required(),
-      text: a.string().required(),
-      spotId: a.id(),
-      vanId: a.id(),
-      shelterId: a.id(),
-      synthetic: a.boolean().required(),
-    })
+    .model(eventFields)
     .secondaryIndexes((index) => [index('night').sortKeys(['t'])])
     .disableOperations(['mutations', 'subscriptions'])
-    .authorization((allow) => [allow.groups(['desk']).to(['read'])]),
+    .authorization((allow) => [allow.groups(['desk', 'van']).to(['read'])]),
+
+  SpotRow: a.customType({ ...spotFields, ...row }),
+  ShelterRow: a.customType({ ...shelterFields, ...row }),
+  VanRow: a.customType({ ...vanFields, ...row }),
+  EventRow: a.customType({ ...eventFields, ...row }),
+
+  // ---- Mutations (shared/api.md). One Lambda; every write is a conditional DynamoDB transaction.
+  // Each returns the rows it wrote; onChange pushes them live to /desk and /van.
+  // Server-side writes (Step Functions) must also go through AppSync mutations so they reach onChange.
+  // Nullable on purpose: onChange inherits this type and is null when a client first subscribes.
+  // code: OK | ALREADY_TAKEN | NOT_BLOCKED | NOT_FOUND | ALREADY_DONE | NO_BED | CONFLICT
+  Change: a.customType({
+    ok: a.boolean().required(),
+    code: a.string().required(),
+    spot: a.ref('SpotRow'),
+    van: a.ref('VanRow'),
+    shelters: a.ref('ShelterRow').required().array(),
+    event: a.ref('EventRow'),
+  }),
+
+  acceptOffer: a
+    .mutation()
+    // taskToken: optional and ignored. The Step Functions token is kept server-side, so the van never needs it.
+    .arguments({ spotId: a.id().required(), vanId: a.id().required(), taskToken: a.string() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.groups(['van'])]),
+  operatorAcceptByPhone: a
+    .mutation()
+    .arguments({ spotId: a.id().required(), vanId: a.id().required() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.groups(['desk'])]),
+  vanAvailable: a
+    .mutation()
+    .arguments({ vanId: a.id().required() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.groups(['van', 'desk'])]),
+  recordOutcome: a
+    .mutation()
+    .arguments({ spotId: a.id().required(), outcome: a.ref('Outcome').required() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.groups(['van', 'desk'])]),
+
+  onChange: a
+    .subscription()
+    .for([a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome')])
+    .handler(a.handler.custom({ entry: './onChange.js' }))
+    .authorization((allow) => [allow.groups(['desk', 'van'])]),
 });
 
 export type Schema = ClientSchema<typeof schema>;
