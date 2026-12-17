@@ -14,6 +14,9 @@ export type MergeResult = 'same' | 'different' | 'new';
 
 const minutesBetween = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 60_000;
 
+/** Spot ids carry the night key so they never collide across nights or replays: "2026-01-06:spot-1". */
+export const spotId = (night: string, n: number) => `${night}:spot-${n}`;
+
 /** Estimated head-count: the sum of the spot's distinct groups. */
 export const headCount = (spot: Spot): number => spot.groups.reduce((n, g) => n + g.count, 0);
 
@@ -49,7 +52,7 @@ export function addReport(
 
   if (!target) {
     const spot: Spot = {
-      id: `spot-${state.spots.length + 1}`,
+      id: spotId(state.night, state.spots.length + 1),
       lat: report.lat,
       lng: report.lng,
       place: report.place,
@@ -65,7 +68,7 @@ export function addReport(
       synthetic: report.synthetic,
     };
     return {
-      state: { reports: [...state.reports, { ...report, spotId: spot.id }], spots: [...state.spots, spot] },
+      state: { ...state, reports: [...state.reports, { ...report, spotId: spot.id }], spots: [...state.spots, spot] },
       spotId: spot.id,
       merged: 'new',
     };
@@ -84,6 +87,7 @@ export function addReport(
   };
   return {
     state: {
+      ...state,
       reports: [...state.reports, { ...report, spotId: target.id }],
       spots: state.spots.map((s) => (s.id === target.id ? updated : s)),
     },

@@ -2,9 +2,11 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Category, Report } from '../../shared/types';
 import { distanceM } from '../src/geo';
-import { addReport, headCount, splitGroup } from '../src/merge';
+import { addReport, headCount, splitGroup, spotId } from '../src/merge';
 import { emptyState, type NightState } from '../src/state';
 
+const NIGHT = '2026-01-06';
+const S1 = '2026-01-06:spot-1';
 const JAMA_MASJID_GATE_1 = { lat: 28.6507, lng: 77.2334 };
 
 /** A point dNorth / dEast metres from base. */
@@ -40,7 +42,7 @@ function report(
 /** Night of 6–7 Jan 2026 (IST): times before 06:00 are after midnight. */
 const at = (hhmm: string) => `2026-01-0${hhmm < '06:00' ? 7 : 6}T${hhmm}:00+05:30`;
 
-function run(reports: Report[], start: NightState = emptyState()) {
+function run(reports: Report[], start: NightState = emptyState(NIGHT)) {
   let state = start;
   const merged: string[] = [];
   for (const r of reports) {
@@ -119,10 +121,10 @@ describe('addReport', () => {
   });
 
   it('stores the spotId on the report, starts spots open, and does not mutate its input', () => {
-    const before = emptyState();
+    const before = emptyState(NIGHT);
     const { state } = addReport(before, report(at('23:30'), 'woman'));
-    expect(before).toEqual(emptyState());
-    expect(state.reports[0]!.spotId).toBe('spot-1');
+    expect(before).toEqual(emptyState(NIGHT));
+    expect(state.reports[0]!.spotId).toBe(S1);
     expect(state.spots[0]).toMatchObject({
       status: 'open',
       alert: 'none',
@@ -131,6 +133,16 @@ describe('addReport', () => {
       version: 0,
       synthetic: true,
     });
+  });
+
+  it('spot ids carry the night key, so nights and replays never collide', () => {
+    const a = run([report(at('23:30'), 'woman'), report(at('23:31'), 'man', 1, { at: offset(JAMA_MASJID_GATE_1, 500) })]);
+    const b = run([report(at('23:30'), 'woman')], emptyState('replay-2026-01-06-s7'));
+    expect(a.state.spots.map((s) => s.id)).toEqual([spotId(NIGHT, 1), spotId(NIGHT, 2)]);
+    expect(a.state.spots.map((s) => s.id)).toEqual(['2026-01-06:spot-1', '2026-01-06:spot-2']);
+    expect(b.state.spots[0]!.id).toBe('replay-2026-01-06-s7:spot-1');
+    expect(a.state.night).toBe(NIGHT);
+    expect(() => emptyState('')).toThrow();
   });
 
   it('reproduces the CLAUDE.md §16 worked example (to 11:50)', () => {
@@ -156,7 +168,7 @@ describe('splitGroup ("These are different people")', () => {
   const twoWomen = () => run([report(at('23:30'), 'woman'), report(at('23:35'), 'woman')]).state;
 
   it('splits a merged group into one group per report', () => {
-    const state = splitGroup(twoWomen(), 'spot-1');
+    const state = splitGroup(twoWomen(), S1);
     const spot = state.spots[0]!;
     expect(spot.groups).toHaveLength(2);
     expect(spot.groups.every((g) => g.reportIds.length === 1)).toBe(true);
@@ -170,7 +182,7 @@ describe('splitGroup ("These are different people")', () => {
       ...s,
       spots: s.spots.map((sp) => ({ ...sp, groups: sp.groups.map((g) => ({ ...g, holdShelterId: 'NS113', heldBeds: 1 })) })),
     };
-    const groups = splitGroup(held, 'spot-1').spots[0]!.groups;
+    const groups = splitGroup(held, S1).spots[0]!.groups;
     expect(groups[0]).toMatchObject({ holdShelterId: 'NS113', heldBeds: 1 });
     expect(groups[1]!.holdShelterId).toBeUndefined();
     expect(groups[1]!.heldBeds).toBe(0);
@@ -183,7 +195,7 @@ describe('splitGroup ("These are different people")', () => {
       report(at('23:32'), 'man'),
       report(at('23:33'), 'man'),
     ]).state;
-    const groups = splitGroup(s, 'spot-1', 1).spots[0]!.groups;
+    const groups = splitGroup(s, S1, 1).spots[0]!.groups;
     expect(groups.map((g) => [g.category, g.reportIds.length])).toEqual([
       ['woman', 2],
       ['man', 1],
@@ -193,9 +205,9 @@ describe('splitGroup ("These are different people")', () => {
 
   it('returns the same state when there is nothing to split, and rejects unknown ids', () => {
     const s = run([report(at('23:30'), 'woman')]).state;
-    expect(splitGroup(s, 'spot-1')).toBe(s);
-    expect(() => splitGroup(s, 'spot-9')).toThrow();
-    expect(() => splitGroup(s, 'spot-1', 5)).toThrow();
+    expect(splitGroup(s, S1)).toBe(s);
+    expect(() => splitGroup(s, '2026-01-06:spot-9')).toThrow();
+    expect(() => splitGroup(s, S1, 5)).toThrow();
   });
 });
 

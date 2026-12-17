@@ -4,6 +4,7 @@ export { emptyState, type NightState } from './state';
 export {
   addReport,
   splitGroup,
+  spotId,
   headCount,
   MERGE_RADIUS_M,
   MERGE_WINDOW_MIN,
