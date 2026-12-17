@@ -20,6 +20,20 @@ export type CompareRow = { seed: number; nr: Metrics; base: Metrics };
 export type MetricSummary = { metric: keyof Metrics; nrMean: number; nrMin: number; nrMax: number; baseMean: number; baseMin: number; baseMax: number };
 export type CompareResult = { date: string; engine: string; rows: CompareRow[]; summary: MetricSummary[] };
 
+/**
+ * Who is asking (§6.4 cost cap, no WAF). Public = the API key: it may only READ the precomputed
+ * fixed set, so it can never start a Lambda run. Signed-in users (Cognito) may fill a fixed-set cache
+ * miss; edits (fresh runs) need the desk group. Fails closed: no Cognito identity means public.
+ */
+export type Caller = { kind: 'public' } | { kind: 'cognito'; groups: string[] } | { kind: 'system' };
+export type AppSyncIdentity = { sub?: string; groups?: string[] | null; claims?: Record<string, unknown> } | null;
+export function callerOf(identity: AppSyncIdentity | undefined): Caller {
+  if (!identity?.sub) return { kind: 'public' };
+  const groups = identity.groups ?? (identity.claims?.['cognito:groups'] as string[] | undefined) ?? [];
+  return { kind: 'cognito', groups: Array.isArray(groups) ? groups : [] };
+}
+export const NOT_PRECOMPUTED = 'NOT_PRECOMPUTED: this result is not in the cache yet; ask the team to run the precompute';
+
 const EDITED_TTL_S = 24 * 3600; // results for interactive edits expire after a day; the fixed set never does
 const MAX_TIMELINE_BYTES = 350_000; // gzip; DynamoDB items max out at 400 KB
 
@@ -32,19 +46,23 @@ export function makeHandler(deps: Deps) {
     return value;
   }
 
-  async function simulateNight(args: Record<string, unknown>): Promise<SimResult> {
+  async function simulateNight(args: Record<string, unknown>, caller: Caller): Promise<SimResult> {
     const date = checkNight(args.date), seed = checkSeed(args.seed), strategy = checkStrategy(args.strategy);
     const edits = checkEdits(args.edits);
+    if (edits.length && !(caller.kind === 'cognito' && caller.groups.includes('desk')))
+      throw new Error('UNAUTHORIZED: edits need a desk sign-in (the public replay serves precomputed results only)');
     const shelters = await deps.shelters();
     const key = cacheKey(deps.engine.version, shelterHash(shelters), date, seed, strategy, edits);
     const hit = (await deps.cache.get([key], true)).get(key);
     const value = hit?.timeline
       ? { engine: hit.engine, computedAt: hit.computedAt, metrics: hit.metrics, timeline: hit.timeline } // only these, never stored internals
-      : await run(date, seed, strategy, edits, shelters, key);
+      : caller.kind === 'public'
+        ? fail(NOT_PRECOMPUTED)
+        : await run(date, seed, strategy, edits, shelters, key);
     return { date, seed, strategy, night: replayNight(date, seed), cached: !!hit?.timeline, ...value };
   }
 
-  async function compareNights(args: Record<string, unknown>): Promise<CompareResult & { computed: number }> {
+  async function compareNights(args: Record<string, unknown>, caller: Caller): Promise<CompareResult & { computed: number }> {
     const date = checkNight(args.date);
     const raw = args.seeds ?? [...SEEDS];
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > SEEDS.length) throw new Error(`seeds must list 1 to ${SEEDS.length} seeds`);
@@ -57,6 +75,7 @@ export function makeHandler(deps: Deps) {
     const metricsFor = async (seed: number, s: Strategy) => {
       const hit = hits.get(keyOf(seed, s));
       if (hit) return hit.metrics;
+      if (caller.kind === 'public') fail(NOT_PRECOMPUTED);
       computed++;
       return (await run(date, seed, s, [], shelters, keyOf(seed, s))).metrics;
     };
@@ -65,21 +84,26 @@ export function makeHandler(deps: Deps) {
     return { date, engine: deps.engine.version, rows, summary: summarise(rows), computed };
   }
 
-  return async (event: { fieldName?: string; arguments?: Record<string, unknown>; precompute?: boolean; date?: string }) => {
+  return async (event: { fieldName?: string; arguments?: Record<string, unknown>; identity?: AppSyncIdentity; precompute?: boolean; date?: string }) => {
     // Direct `aws lambda invoke` only (IAM; AppSync never sends this): fill the cache for the fixed set.
     if (event.precompute) {
       const dates = event.date ? [checkNight(event.date)] : [...FIXED_NIGHTS];
       const out = [];
-      for (const date of dates) out.push({ date, computed: (await compareNights({ date })).computed });
+      for (const date of dates) out.push({ date, computed: (await compareNights({ date }, { kind: 'system' })).computed });
       return { engine: deps.engine.version, nights: out };
     }
-    if (event.fieldName === 'simulateNight') return simulateNight(event.arguments ?? {});
+    const caller = callerOf(event.identity);
+    if (event.fieldName === 'simulateNight') return simulateNight(event.arguments ?? {}, caller);
     if (event.fieldName === 'compareNights') {
-      const { computed: _, ...result } = await compareNights(event.arguments ?? {});
+      const { computed: _, ...result } = await compareNights(event.arguments ?? {}, caller);
       return result;
     }
     throw new Error(`unknown field ${event.fieldName}`);
   };
+}
+
+function fail(message: string): never {
+  throw new Error(message);
 }
 
 /** Mean and range per metric over the seeds (§9: report mean and range, never one lucky night; no rounding). */

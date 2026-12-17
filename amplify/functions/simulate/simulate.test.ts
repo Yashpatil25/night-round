@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Metrics, Shelter } from '../../../shared/types';
 import { cacheKey, checkEdits, FIXED_NIGHTS, SEEDS, shelterHash, type Simulator } from './contract';
-import { makeHandler, summarise, type Cache, type Cached } from './handler';
+import { callerOf, makeHandler, NOT_PRECOMPUTED, summarise, type Cache, type Cached } from './handler';
 import { stubSimulator } from './stub';
 
 const shelter = (id: string, over: Partial<Shelter> = {}): Shelter => ({
@@ -27,6 +27,10 @@ function memoryCache() {
   };
   return { cache, store };
 }
+
+// AppSync identities as the Lambda receives them. API key calls carry no Cognito identity.
+const DESK = { sub: 'u-desk', groups: ['desk'] };
+const VAN = { sub: 'u-van', groups: ['van'] };
 
 function setup(engine: Simulator = stubSimulator, shelters = [shelter('NS113')]) {
   const { cache, store } = memoryCache();
@@ -99,8 +103,8 @@ test('stub: deterministic, valid, labelled, and all metrics 0', () => {
 test('simulateNight: first call computes and caches, repeat calls are served from the cache', async () => {
   const { h, store, runs } = setup();
   const args = { date: '2026-01-06', seed: 3, strategy: 'nr' };
-  const first: any = await h({ fieldName: 'simulateNight', arguments: args });
-  const second: any = await h({ fieldName: 'simulateNight', arguments: args });
+  const first: any = await h({ fieldName: 'simulateNight', arguments: args, identity: VAN });
+  const second: any = await h({ fieldName: 'simulateNight', arguments: args, identity: VAN });
   assert.equal(runs(), 1);
   assert.equal(first.cached, false);
   assert.equal(second.cached, true);
@@ -113,8 +117,8 @@ test('simulateNight: first call computes and caches, repeat calls are served fro
 test('simulateNight with edits: computed once, cached with a 1-day expiry', async () => {
   const { h, store, runs } = setup();
   const edits = JSON.stringify([{ kind: 'silenceVan', vanId: 'van-B', t: '2026-01-06T23:25:00+05:30' }]);
-  await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr', edits } });
-  await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr', edits } });
+  await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr', edits }, identity: DESK });
+  await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr', edits }, identity: DESK });
   assert.equal(runs(), 1);
   assert.equal([...store.values()][0].expiresAt, Date.parse('2026-12-18T12:00:00Z') / 1000);
 });
@@ -130,15 +134,15 @@ test('compareNights: all 20 seeds × both strategies, mean and range, served fro
     }),
   };
   const { h, runs } = setup(fake);
-  const r: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06' } });
+  const r: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06' }, identity: DESK });
   assert.equal(r.rows.length, 20);
   assert.equal(runs(), 40);
   const inside = r.summary.find((s: any) => s.metric === 'highRiskInsideBy1am');
   assert.deepEqual(inside, { metric: 'highRiskInsideBy1am', nrMean: 10.5, nrMin: 1, nrMax: 20, baseMean: 1, baseMin: 1, baseMax: 1 });
   assert.equal(r.computed, undefined, 'internal counter not exposed');
-  await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [5, 1, 5] } });
+  await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [5, 1, 5] }, identity: DESK });
   assert.equal(runs(), 40, 'second compare is all cache hits');
-  const again: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [5, 1, 5] } });
+  const again: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [5, 1, 5] }, identity: DESK });
   assert.deepEqual(again.rows.map((x: any) => x.seed), [1, 5], 'seeds deduplicated and sorted');
 });
 
@@ -149,6 +153,46 @@ test('precompute (direct invoke only) fills the whole fixed set once', async () 
   const second: any = await h({ precompute: true, date: '2026-01-05' });
   assert.deepEqual(second.nights, [{ date: '2026-01-05', computed: 0 }]);
   assert.equal(runs(), 120);
+});
+
+test('public API key: reads only the precomputed fixed set, never starts a Lambda run (§6.4 cost cap)', async () => {
+  const { h, runs } = setup();
+  const sim = { date: '2026-01-06', seed: 4, strategy: 'base' };
+  await assert.rejects(h({ fieldName: 'simulateNight', arguments: sim }), (e: Error) => e.message === NOT_PRECOMPUTED);
+  await assert.rejects(h({ fieldName: 'simulateNight', arguments: sim, identity: null }), /NOT_PRECOMPUTED/);
+  await assert.rejects(h({ fieldName: 'compareNights', arguments: { date: '2026-01-06' } }), /NOT_PRECOMPUTED/);
+  assert.equal(runs(), 0, 'a cache miss from the public key computes nothing');
+  await h({ precompute: true });
+  assert.equal(runs(), 120);
+  for (const date of FIXED_NIGHTS) for (const seed of SEEDS) for (const strategy of ['nr', 'base']) {
+    const r: any = await h({ fieldName: 'simulateNight', arguments: { date, seed, strategy } });
+    assert.equal(r.cached, true);
+  }
+  const c: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-07' } });
+  assert.equal(c.rows.length, 20);
+  assert.equal(runs(), 120, 'all 120 public reads + a public compare served from the cache');
+});
+
+test('edits need the desk group: public key and van are refused before anything runs', async () => {
+  const { h, runs } = setup();
+  const edits = [{ kind: 'addReport', t: '2026-01-06T23:00:00+05:30', lat: 28.65, lng: 77.23, category: 'woman', count: 1 }];
+  const args = { date: '2026-01-06', seed: 2, strategy: 'nr', edits };
+  for (const identity of [undefined, null, VAN, { sub: 'u-x', groups: null }, { groups: ['desk'] } /* no sub: not Cognito */])
+    await assert.rejects(h({ fieldName: 'simulateNight', arguments: args, identity: identity as any }), /UNAUTHORIZED: edits need a desk sign-in/);
+  assert.equal(runs(), 0);
+  const ok: any = await h({ fieldName: 'simulateNight', arguments: args, identity: DESK });
+  assert.equal(ok.cached, false);
+  await assert.rejects(h({ fieldName: 'simulateNight', arguments: args }), /UNAUTHORIZED/, 'even a cached edited result stays desk-only');
+  assert.equal(runs(), 1);
+  await assert.rejects(h({ fieldName: 'simulateNight', arguments: { ...args, edits: '[]' } }), /NOT_PRECOMPUTED/, 'empty edits = a plain public read: cache only');
+});
+
+test('callerOf: Cognito needs a sub; groups from the identity or the token claims', () => {
+  assert.deepEqual(callerOf(undefined), { kind: 'public' });
+  assert.deepEqual(callerOf(null), { kind: 'public' });
+  assert.deepEqual(callerOf({ groups: ['desk'] }), { kind: 'public' });
+  assert.deepEqual(callerOf({ sub: 'u', groups: null }), { kind: 'cognito', groups: [] });
+  assert.deepEqual(callerOf({ sub: 'u', claims: { 'cognito:groups': ['desk'] } }), { kind: 'cognito', groups: ['desk'] });
 });
 
 test('summarise: no rounding', () => {
