@@ -1,0 +1,27 @@
+import { defineBackend } from '@aws-amplify/backend';
+import { Aspects, CfnResource, Tags, type IAspect } from 'aws-cdk-lib';
+import { CfnFunction } from 'aws-cdk-lib/aws-lambda';
+import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
+import type { IConstruct } from 'constructs';
+import { auth } from './auth/resource';
+import { data } from './data/resource';
+
+const backend = defineBackend({ auth, data });
+
+// R1: every resource in every nested stack carries project=winter-hacks.
+Tags.of(backend.stack).add('project', 'winter-hacks');
+
+// R1: 1-day log retention on every Lambda, including Amplify/CDK helper Lambdas that
+// would otherwise create never-expiring /aws/lambda/* log groups on first run.
+class OneDayLambdaLogs implements IAspect {
+  visit(node: IConstruct) {
+    if (!(node instanceof CfnResource) || node.cfnResourceType !== 'AWS::Lambda::Function') return;
+    if (node instanceof CfnFunction && node.loggingConfig) return; // already has its own log group
+    const logs = new CfnLogGroup(node.node.scope!, `${node.node.id}OneDayLogs`, {
+      retentionInDays: 1,
+      tags: [{ key: 'project', value: 'winter-hacks' }],
+    });
+    node.addPropertyOverride('LoggingConfig.LogGroup', logs.ref);
+  }
+}
+Aspects.of(backend.stack).add(new OneDayLambdaLogs());
