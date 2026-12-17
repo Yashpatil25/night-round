@@ -67,6 +67,7 @@ The repo's contributors must be **only Yash, B and C**. GitHub builds that list 
 - **Stay in your lane.** Each person owns the folders in §8. Changes to another person's folder go through a PR they approve.
 - **`shared/` (types and API contract) changes need a PR approved by all three.** Never change a shared type silently.
 - **`main` must always build and deploy.** Merge small and often, at least every few hours.
+- **Absence rule:** if a teammate is unreachable for more than 2 hours, PRs that need their approval may merge with the other two approving (the author can't count as one). The absent teammate reviews every such PR when back; any objection becomes a follow-up PR, not a revert.
 
 ### R8. AWS IS MANDATORY AND MUST BE VISIBLE (hackathon rule; breaking it = no prize)
 The rules: the project **has to use AWS**, and **the demo video has to show it**. Naming AWS only in the writeup doesn't count. Using AWS services is **mandatory to win a prize**. So:
