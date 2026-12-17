@@ -33,7 +33,7 @@ const SELECTED: Record<string, string> = {
   '054': 'delhi-gate',
   '032': 'paharganj',
   '013': 'jhandewalan',
-  '191': 'kabir-basti', // women
+  '191': 'kabir-basti', // women; left out while DUSIB has no night counts for it
   '202': 'usmanpur', // women
   '178': 'daryaganj', // special: Parda Bagh, women's drug rehabilitation
   '001': 'delhi-gate', // special: disabled people / children's drug rehabilitation
@@ -105,7 +105,7 @@ function km(a: { lat: number; lng: number }, b: { lat: number; lng: number }): n
 }
 
 const notes: string[] = [];
-const shelters: Shelter[] = Object.entries(SELECTED).map(([code, landmark]) => {
+const shelters: Shelter[] = Object.entries(SELECTED).flatMap(([code, landmark]): Shelter[] => {
   const row = rows.get(code);
   if (!row) throw new Error(`NS${code} is not on the page`);
   const at = coords[landmark];
@@ -113,16 +113,20 @@ const shelters: Shelter[] = Object.entries(SELECTED).map(([code, landmark]) => {
   const dist = km(JAMA_MASJID, at);
   if (!(dist <= MAX_KM_FROM_JAMA_MASJID)) throw new Error(`NS${code}: ${landmark} is ${dist.toFixed(1)} km from Jama Masjid`);
 
-  // Last night = the most recent night with a number. No number in 7 nights → treated as full.
+  // Last night = the most recent night with a number. No number in 7 nights → left out: the shared
+  // Shelter type can't say "no data", and any occupancyDate we wrote would claim a report DUSIB never made.
   let i = row.nights.length - 1;
   while (i >= 0 && row.nights[i] === null) i--;
-  const lastNightOccupied = i >= 0 ? row.nights[i]! : row.capacity;
-  const occupancyDate = i >= 0 ? dates[i]! : dates[dates.length - 1]!;
-  if (i < 0) notes.push(`NS${code}: no night count in the 7 days → treated as full`);
-  else if (i < row.nights.length - 1) notes.push(`NS${code}: ${dates.at(-1)} was NA → used ${occupancyDate}`);
+  if (i < 0) {
+    notes.push(`NS${code}: no night count in the 7 days → left out`);
+    return [];
+  }
+  const lastNightOccupied = row.nights[i]!;
+  const occupancyDate = dates[i]!;
+  if (i < row.nights.length - 1) notes.push(`NS${code}: ${dates.at(-1)} was NA → used ${occupancyDate}`);
   if (lastNightOccupied > row.capacity) notes.push(`NS${code}: ${lastNightOccupied} people in ${row.capacity} beds (overcrowded → 0 free)`);
 
-  return {
+  return [{
     id: `NS${code}`,
     name: row.name,
     lat: at.lat,
@@ -135,7 +139,7 @@ const shelters: Shelter[] = Object.entries(SELECTED).map(([code, landmark]) => {
     checkedIn: 0,
     coordSource: 'manual', // OpenStreetMap lookup (see coordinates.json); the shared type has no 'osm' value
     version: 0,
-  };
+  }];
 }).sort((a, b) => (a.id < b.id ? -1 : 1));
 
 // ---- check every entry (same rules as /core's validateShelter) ------------------------------------

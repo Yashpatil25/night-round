@@ -210,21 +210,6 @@
     "version": 0
   },
   {
-    "id": "NS191",
-    "name": "Kabir Basti near Subzi Mandi Police Station (Women) — (Rangshala near NS Code 20)",
-    "lat": 28.67266,
-    "lng": 77.20811,
-    "capacity": 100,
-    "type": "women",
-    "typeSource": "name",
-    "lastNightOccupied": 100,
-    "occupancyDate": "2026-12-16",
-    "held": 0,
-    "checkedIn": 0,
-    "coordSource": "manual",
-    "version": 0
-  },
-  {
     "id": "NS202",
     "name": "Pushta Usmanpur Opp. Jag Pravesh Hospital (Women)",
     "lat": 28.68616,

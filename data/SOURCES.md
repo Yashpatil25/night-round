@@ -9,8 +9,8 @@ Every number Night Round shows about shelters comes from here. Free beds are alw
 - It lists all 384 shelters with NS code, name, capacity, and Day/Night head-counts for the 7 nights 10–16 Dec 2026. We use the **Night** count of **16 Dec 2026** as `lastNightOccupied`.
 - The saved page is **not** in the repo: it also lists caretakers' names and phone numbers. Nothing about any person is stored here.
 
-**Selection (16 shelters):** the Central/Old Delhi district (CLAUDE.md §4 scope, §5 candidates), plus the nearest real women-only shelters.
-- Left out: NS058 811/1 Kashmere Gate (no counts on the page at all), NS104 Gurudwara Bangla Sahib and NS236/NS251 Sarai Kale Khan (outside the district; the prototype used them).
+**Selection (15 shelters):** the Central/Old Delhi district (CLAUDE.md §4 scope, §5 candidates), plus the nearest real women-only shelters.
+- Left out: NS058 811/1 Kashmere Gate (no counts on the page at all), NS191 Kabir Basti (Women) (no night count on any of the 7 nights; see the rule below), NS104 Gurudwara Bangla Sahib and NS236/NS251 Sarai Kale Khan (outside the district; the prototype used them).
 
 **Rules used** (in `data/scripts/build-shelters.mts`):
 - **Type is inferred from the name**, because DUSIB publishes no type field. Name plus DUSIB's red remark, checked in this order:
@@ -19,7 +19,7 @@ Every number Night Round shows about shelters comes from here. Free beds are alw
   3. "Women" / "Female" / "Mahila" → `women`
   4. "Male" → `men`
   5. otherwise → `men` with `typeSource: "default"` (the name doesn't say)
-- **Last night:** the 16 Dec Night count. If it is "NA", the most recent night with a number is used, with that night's date. If all 7 nights are "NA", the shelter is **treated as full** (`lastNightOccupied = capacity`), so nobody is ever sent to a shelter whose occupancy is unknown (NS191).
+- **Last night:** the 16 Dec Night count. If it is "NA", the most recent night with a number is used, with that night's date. If all 7 nights are "NA", the shelter is **left out**: the shared `Shelter` type can't say "no data", and any date we put on it would claim a DUSIB report that doesn't exist (NS191). It comes back by itself on a rebuild once DUSIB reports a count for it.
 - **Overcrowding is kept as reported**: NS054 Delhi Gate had 66 people in 50 beds on 16 Dec, so it has 0 estimated free beds.
 - `held`, `checkedIn` and `version` start at 0.
 
@@ -44,7 +44,6 @@ Every number Night Round shows about shelters comes from here. Free beds are alw
 | NS114 | Jama Masjid-IV | men (default) | 50 | 15 (2026-12-16) | 35 | Jama Masjid (place of worship) (`relation/3926057`) | 0.0 |
 | NS116 | Hanuman Mandir Yamuna Bazar | men (default) | 50 | 14 (2026-12-16) | 36 | Yamuna Bazar, Hanuman Mandir flyover (where the Hanuman Mandir is) (`node/938534485`) | 1.4 |
 | NS178 | Community center Parda Bagh (IInd Floor) — Drug Addicts (Women) | special (name) | 160 | 29 (2026-12-16) | 131 | Daryaganj (neighbourhood centre; approximate for Parda Bagh) (`relation/3579416`) | 1.1 |
-| NS191 | Kabir Basti near Subzi Mandi Police Station (Women) — (Rangshala near NS Code 20) | women (name) | 100 | no data 10–16 Dec → **treated as full** | 0 | Kabir Basti (neighbourhood), near Subzi Mandi (`relation/3860515`) | 3.4 |
 | NS202 | Pushta Usmanpur Opp. Jag Pravesh Hospital (Women) | women (name) | 50 | 20 (2026-12-16) | 30 | Usmanpur village (approximate for Pushta Usmanpur, ~1 km) (`node/11183839897`) | 4.3 |
 
 "Est. free" = capacity − last night, before any holds or check-ins.
@@ -53,7 +52,7 @@ Every number Night Round shows about shelters comes from here. Free beds are alw
 
 - **Dates don't match the replay night.** The default replay night is **6 Jan 2026** (a real cold night), but DUSIB only shows the last 7 nights, so these occupancies are from **16 Dec 2026**. The demo must label beds as "estimated from DUSIB's report of 16 Dec 2026".
 - **Shelter types and locations are inferred by us**, not published by DUSIB.
-- **Women's shelters are a few km out:** the nearest women-only shelters are NS191 Kabir Basti (3.4 km, no counts → treated as full) and NS202 Pushta Usmanpur (4.3 km). Parda Bagh (1.1 km) is a drug-rehabilitation centre for women, so it is `special` and never auto-assigned. Women and children can also go to the family shelter NS113 at Jama Masjid (CLAUDE.md FITS).
+- **Women's shelters are a few km out:** the nearest women-only shelter with DUSIB counts is NS202 Pushta Usmanpur (4.3 km); NS191 Kabir Basti (3.4 km) is closer but has no counts, so it is left out. Parda Bagh (1.1 km) is a drug-rehabilitation centre for women, so it is `special` and never auto-assigned. Women and children can also go to the family shelter NS113 at Jama Masjid (CLAUDE.md FITS).
 - No "demo" (made-up) shelters are needed: every entry is a real DUSIB shelter.
 
 ## How to rebuild
