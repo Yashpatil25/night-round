@@ -4,3 +4,6 @@ Timestamped lines, newest at the bottom (IST). Format: `HH:MM what happened → 
 
 ## Thu 17 Dec
 - 14:20 Repo created; first commit (CLAUDE.md, R4 hook and settings, shared types and API contract, folder skeleton).
+- 15:19 A: /core set up (TypeScript + vitest) and keywordFill done with a 41-case test table. Rule not in CLAUDE.md: when a note matches several categories, family > child > woman (reporter still confirms).
+- 15:45 A: PR #1 review → "chot" matched "chota/choti" (small) and flagged injured (+20 risk, call 112) → "chot" now matches as a whole word only. Added chhote/chhoti/bachchi → child, akeli ladki → woman. Woman + child in one note → family.
+- 15:47 A: "choti ladki" (small girl) → child, also when followed by "akeli" (a girl on her own, not woman + child = family). Only the whole word "chot" means injured.
