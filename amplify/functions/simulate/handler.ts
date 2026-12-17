@@ -126,7 +126,10 @@ const dynamoCache = (table: string): Cache => ({
       let req: Record<string, any> | undefined = {
         [table]: {
           Keys: keys.slice(i, i + 100).map((key) => ({ key })),
-          ...(withTimeline ? {} : { ProjectionExpression: '#k, engine, computedAt, metrics', ExpressionAttributeNames: { '#k': 'key' } }),
+          // Skip the timeline when only metrics are needed. Every name aliased: 'key' and 'metrics' are DynamoDB reserved words.
+          ...(withTimeline
+            ? {}
+            : { ProjectionExpression: '#k, #e, #c, #m', ExpressionAttributeNames: { '#k': 'key', '#e': 'engine', '#c': 'computedAt', '#m': 'metrics' } }),
         },
       };
       while (req && Object.keys(req).length) {
