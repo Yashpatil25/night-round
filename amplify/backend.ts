@@ -1,15 +1,27 @@
 import { defineBackend } from '@aws-amplify/backend';
-import { Aspects, CfnResource, RemovalPolicy, Tags, type IAspect } from 'aws-cdk-lib';
+import { Aspects, CfnResource, RemovalPolicy, TagManager, Tags, type IAspect } from 'aws-cdk-lib';
 import { CfnFunction } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
 import type { IConstruct } from 'constructs';
 import { auth } from './auth/resource';
 import { data } from './data/resource';
+import { mutations } from './functions/mutations/resource';
 
-const backend = defineBackend({ auth, data });
+const backend = defineBackend({ auth, data, mutations });
 
 // R1: every resource in every nested stack carries project=winter-hacks.
 Tags.of(backend.stack).add('project', 'winter-hacks');
+
+// The mutations Lambda writes the model tables directly (conditional transactions).
+const tables = backend.data.resources.tables;
+const tableNames: Record<string, string> = {};
+for (const model of ['Spot', 'Van', 'Shelter', 'Event']) {
+  tables[model].grantReadWriteData(backend.mutations.resources.lambda);
+  backend.mutations.addEnvironment(`${model.toUpperCase()}_TABLE`, tables[model].tableName);
+  tableNames[model] = tables[model].tableName;
+}
+// Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
+backend.addOutput({ custom: { tables: tableNames } });
 
 // R1: 1-day log retention on every Lambda, including Amplify/CDK helper Lambdas that
 // would otherwise create never-expiring /aws/lambda/* log groups on first run.
@@ -27,3 +39,14 @@ class OneDayLambdaLogs implements IAspect {
   }
 }
 Aspects.of(backend.stack).add(new OneDayLambdaLogs());
+
+// R1: Tags.of() can't reach resources built as raw CfnResource (CDK's S3 auto-delete provider
+// role + Lambda, Amplify's table-waiter state machine), so tag those with a property override.
+const RAW_TAGGABLE = new Set(['AWS::IAM::Role', 'AWS::Lambda::Function', 'AWS::StepFunctions::StateMachine']);
+class TagRawResources implements IAspect {
+  visit(node: IConstruct) {
+    if (!(node instanceof CfnResource) || !RAW_TAGGABLE.has(node.cfnResourceType) || TagManager.isTaggable(node)) return;
+    node.addPropertyOverride('Tags', [{ Key: 'project', Value: 'winter-hacks' }]);
+  }
+}
+Aspects.of(backend.stack).add(new TagRawResources());
