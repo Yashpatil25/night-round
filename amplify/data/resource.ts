@@ -131,7 +131,7 @@ export const data = defineData({
   schema,
   authorizationModes: {
     defaultAuthorizationMode: 'userPool',
-    // Public /replay, /report and /s/[token]. 365 days so it outlives judging.
-    apiKeyAuthorizationMode: { expiresInDays: 365 },
+    // Public /replay, /report and /s/[token]. 30 days: covers judging after 20 Dec; every deploy moves the expiry forward.
+    apiKeyAuthorizationMode: { expiresInDays: 30 },
   },
 });
