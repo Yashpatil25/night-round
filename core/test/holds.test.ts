@@ -152,12 +152,34 @@ describe('holdBeds: behaviour', () => {
     expect(spot0(second.state).alert).toBe('none');
   });
 
-  it("bumps each shelter's version when its beds change, but not the spot's version", () => {
+  it("bumps the version of each shelter whose beds change, and of the spot (PR #8 review)", () => {
     const s = night([report(at('23:30'), 'man')]);
     const out = holdBeds(s, spot0(s).id).state;
     expect(sh(out, 'NS101').version).toBe(1);
     expect(sh(out, 'NS099').version).toBe(0);
-    expect(spot0(out).version).toBe(spot0(s).version);
+    expect(spot0(out).version).toBe(spot0(s).version + 1);
+  });
+
+  it('bumps the spot version when only the alert changes', () => {
+    const s = night([report(at('23:30'), 'family', 9)]);
+    const out = holdBeds(s, spot0(s).id).state; // no bed anywhere → red_no_bed, no holds
+    expect(spot0(out).alert).toBe('red_no_bed');
+    expect(spot0(out).version).toBe(spot0(s).version + 1);
+    expect(out.shelters.every((x) => x.version === 0)).toBe(true);
+  });
+
+  it('leaves every version alone when nothing changes', () => {
+    const once = holdBeds(night([report(at('23:30'), 'man')]), `${NIGHT}:spot-1`).state;
+    const twice = holdBeds(once, spot0(once).id).state;
+    expect(twice).toBe(once);
+    expect(spot0(twice).version).toBe(spot0(once).version);
+  });
+
+  it("a stale copy of the spot is detectable: its version is behind after a hold (recordOutcome's lock)", () => {
+    const s = night([report(at('23:30'), 'man')]);
+    const stale = spot0(s);
+    const fresh = spot0(holdBeds(s, stale.id).state);
+    expect(fresh.version).not.toBe(stale.version);
   });
 
   it('rejects an unknown spot', () => {

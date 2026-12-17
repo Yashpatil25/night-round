@@ -5,9 +5,10 @@ import type { NightState } from './state';
 // Bed holds (CLAUDE.md §4 items 1, 3, 7). A bed of the right type is held BEFORE any van moves.
 // Never send anyone to a shelter that can't take them; if no bed fits, alert the operator.
 //
-// Versions (A+B, see PR #6): a shelter's version goes up whenever its held beds change (B's bed-count
-// conditional writes depend on it). crewCount bumps the spot's version (a pickup is a real change).
-// holdBeds does NOT bump the spot's version.
+// Versions: a shelter's version goes up whenever its held beds change, and a spot's version goes up whenever
+// holdBeds or crewCount changes it (holds or alert). B's recordOutcome uses `version` as its optimistic lock,
+// so a stale write can't overwrite new holds and leak beds (PR #8 review). acceptOffer doesn't check version
+// (CLAUDE.md v2.3.1), so this can't make a van's acceptance fail.
 
 /** Free beds, estimated from DUSIB's last nightly report (§4.7). Never shown as live. */
 export function estimatedFree(s: Shelter): number {
@@ -98,10 +99,11 @@ export function holdBeds(state: NightState, spotId: string): { state: NightState
   const spot = findSpot(state, spotId, 'holdBeds');
   const shelters: Shelters = new Map(state.shelters.map((s) => [s.id, s]));
   const groups = spot.groups.map((g) => ensureBeds(g, spot, shelters) ?? g);
-  const updated = withBedAlert(spot, groups); // no version bump (see top of file)
+  const withAlert = withBedAlert(spot, groups);
   const result = groups.some(short) ? 'no_bed' : 'ok';
-  const changed = updated.alert !== spot.alert || groups.some((g, i) => g !== spot.groups[i]);
-  return { state: changed ? commit(state, updated, shelters) : state, result };
+  const changed = withAlert.alert !== spot.alert || groups.some((g, i) => g !== spot.groups[i]);
+  if (!changed) return { state, result };
+  return { state: commit(state, { ...withAlert, version: spot.version + 1 }, shelters), result };
 }
 
 /**
