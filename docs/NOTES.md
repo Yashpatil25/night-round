@@ -5,5 +5,8 @@ Timestamped lines, newest at the bottom (IST). Format: `HH:MM what happened → 
 ## Thu 17 Dec
 - 14:20 Repo created; first commit (CLAUDE.md, R4 hook and settings, shared types and API contract, folder skeleton).
 - 15:19 A: /core set up (TypeScript + vitest) and keywordFill done with a 41-case test table. Rule not in CLAUDE.md: when a note matches several categories, family > child > woman (reporter still confirms).
+- 15:34 A: merging done (addReport + splitGroup, 150 m / 30 min counted from the spot's latest report, §16 example reproduces). Crew count moved to the bed-holds step (needs shelters).
 - 15:45 A: PR #1 review → "chot" matched "chota/choti" (small) and flagged injured (+20 risk, call 112) → "chot" now matches as a whole word only. Added chhote/chhoti/bachchi → child, akeli ladki → woman. Woman + child in one note → family.
 - 15:47 A: "choti ladki" (small girl) → child, also when followed by "akeli" (a girl on her own, not woman + child = family). Only the whole word "chot" means injured.
+- 16:12 A: spot ids `spot-N` restarted every night → would collide in B's Spot table across nights/replays (#3) → NightState now carries a `night` key (same as Event.night) and ids are `<night>:spot-<n>`.
+- 16:27 A: PR #5 review → bad times/coords (NaN) slipped past the "> 30 min" / "> 150 m" checks and merged → checks are now "skip unless within" and addReport rejects invalid reports with a clear error. A report now joins an existing group only if that group's own latest report is within 30 min (woman 23:00 … woman 00:40 = 2 women).
