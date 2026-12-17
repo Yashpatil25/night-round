@@ -21,7 +21,7 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 | `listSpots` | — | Spots |
 | `listVans` | — | Vans |
 | `listShelters` | — | Shelters |
-| `listEvents` | — | Event log (`Event` in `shared/types.ts`). Amplify also generates `listEventByNightAndT(night, t?)` for one night, sorted by time. |
+| `listEvents` | — | Event log (`DeskEvent` in `shared/types.ts`; the Amplify model is `Event`). Amplify also generates `listEventByNightAndT(night, t?)` for one night, sorted by time. |
 | `getStatus` | `token` | The reporter's status line only. |
 | `simulateNight` | `date, seed, strategy, edits?` | `{ timeline, metrics }`. Lambda running `/core`, cached in DynamoDB. Public via an API key with rate limiting. |
 | `compareNights` | `date, seeds[]` | Metrics table. |
