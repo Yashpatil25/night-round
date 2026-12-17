@@ -1,4 +1,4 @@
-# Night Round: Team Context (Winter Hacks 2026) · v2.3, 17 Dec
+# Night Round: Team Context (Winter Hacks 2026) · v2.3.1, 17 Dec
 
 The single source of truth for the **whole team and every team member's AI coding assistant**.
 It lives in the repo root as `CLAUDE.md`. Read ALL of it before doing anything. If you're an AI assistant, follow every rule in §0 (R1–R9) strictly.
@@ -68,7 +68,7 @@ The repo's contributors must be **only Yash, B and C**. GitHub builds that list 
 - **Stay in your lane.** Each person owns the folders in §8. Changes to another person's folder go through a PR they approve.
 - **`shared/` (types and API contract) changes need a PR approved by all three.** Never change a shared type silently.
 - **`main` must always build and deploy.** Merge small and often, at least every few hours.
-- **Absence rule:** if a teammate is unreachable for more than 2 hours, PRs that need their approval may merge with the other two approving (the author can't count as one). The absent teammate reviews every such PR when back; any objection becomes a follow-up PR, not a revert.
+- **Absence rule:** if a teammate is unreachable for more than 2 hours, PRs that need their approval may merge with the other two approving (the author can't count as one). The absent teammate reviews every such PR when back; any objection becomes a follow-up PR, not a revert. If only one non-author teammate is available, their single approval is enough.
 
 ### R8. AWS IS MANDATORY AND MUST BE VISIBLE (hackathon rule; breaking it = no prize)
 The rules: the project **has to use AWS**, and **the demo video has to show it**. Naming AWS only in the writeup doesn't count. Using AWS services is **mandatory to win a prize**. So:
@@ -222,7 +222,7 @@ Central/Old Delhi (Jama Masjid, Meena Bazaar, Chandni Chowk, Kashmere Gate, Laho
 - **Injured:** +20. Also shows the "call 112" option.
 - **High risk = 50 or more.**
 - Missing or invalid temperature/time → a clear error, never NaN.
-- **Risk is derived data:** recalculating it never bumps a spot's `version`. Only real state changes (offer, accept, pickup, outcome) do, so `acceptOffer` stays strict (status + vanId + version). The dispatcher recalculates risk itself, so a new spot never sits at 0.
+- **Risk is derived data:** recalculating it never bumps a spot's `version`. Only real state changes (offer, accept, pickup, outcome) do, so `acceptOffer` checks status + vanId, which guarantees exactly one winner (a stale tap can only win for the same van). The dispatcher recalculates risk itself, so a new spot never sits at 0.
 
 **3. Dispatcher (the hard part; v2 scope).**
 - Runs on these triggers only: a new spot, a van becoming free, a reassignment, a refusal re-check, or a crew count change.
@@ -400,13 +400,13 @@ export interface TravelTimes { minutes(from: [number, number], to: [number, numb
 ```
 
 ### 6.3 Core functions (`/core`, owned by A, pure and deterministic, no I/O)
-`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId) → state` · `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → {released, extraBooked}` · `simulate(night, 'nr'|'base') → Metrics` · `generateNight(seed, config) → Report[]`
+`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId) → state` · `risk(spot, tempC, now, reports) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → {released, extraBooked}` · `simulate(night, 'nr'|'base') → Metrics` · `generateNight(seed, config) → Report[]`
 
 ### 6.4 API (Amplify Data / AppSync; owned by B, documented in `shared/api.md`)
 - **Mutations:**
   - `submitReport(input) → {spotId, statusToken}`
   - `splitGroup(spotId)` (operator)
-  - `acceptOffer(spotId, vanId, taskToken)`: **conditional DynamoDB transaction** (spot.status = offered AND spot.vanId = vanId AND version). A late caller gets `ALREADY_TAKEN`. Transaction conflicts are retried until DynamoDB decides (tested: 10 simultaneous accepts → exactly 1 wins).
+  - `acceptOffer(spotId, vanId, taskToken)`: **conditional DynamoDB transaction** (spot.status = offered AND spot.vanId = vanId). A late caller gets `ALREADY_TAKEN`. Transaction conflicts are retried until DynamoDB decides (tested: 10 simultaneous accepts → exactly 1 wins).
   - `operatorAcceptByPhone(spotId, vanId)`
   - `vanAvailable(vanId)`
   - `recordPickup(spotId, vanId, actualCounts)`: releases or extra-books holds.
@@ -457,7 +457,7 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
 - **Owns** `/amplify`: data schema, functions wrapping `/core`, conditional-write mutations (`acceptOffer` single winner, bed counts), the Step Functions lifecycle with the **escalation ladder** (§4.4, §6.5) + `TIME_SCALE`, van blocking / "I'm available" / operator phone-accept, **the `simulateNight` + `compareNights` Lambdas**, **Amplify Hosting (R8)**, the `docs/aws-proof/` screenshots, Location adapter + cache, Polly + S3 cache, EventBridge Tonight refresh, Cognito demo accounts, tags and retention.
 - **Also:** **R1/R2 cost guard for the team**, a fresh-clone "judge test" at each checkpoint, and the console screenshots and clips showing AWS for the video.
 - Yash holds this role: develops in the `yashdev` sandbox; production is the same account, as a separate stack.
-- **Lockfile note:** two Amplify packages pin versions they never ship, so `package.json` has `overrides` for `@aws-cdk/toolkit-lib` and `@opentelemetry/core`. Keep them, or `npm ci` (and Amplify Hosting) fails.
+- **Lockfile:** regenerate with npm 10.9.2; if package.json has overrides, keep them, or npm ci (and Amplify Hosting) fails. Integration tests (INTEGRATION=1) run ONLY against the yashdev sandbox outputs, never production.
 
 ### C. Frontend, data collection and video
 - **First:** shelter data (§5): codes, capacities, types, coordinates, SOURCES.md. **(Thu 17 Dec: Vinayak is away until Fri morning, so Vedansh builds `data/shelters.json` + `SOURCES.md` tonight, and Vinayak takes over all screens from Fri morning.)**
@@ -614,6 +614,7 @@ Read CLAUDE.md fully (v2). I am <NAME>, role C (Frontend, data and video). Follo
 ---
 
 ## 16. Changelog
+- **v2.3.1 (17 Dec, 17:00):** `acceptOffer` checks status + vanId (matches the code); `risk(spot, tempC, now, reports)`; a single non-author approval is enough when only one teammate is available (R7); lockfile + integration-test note (§7 B).
 - **v2.3 (17 Dec, 16:45):** roles and roster filled in (A = Vedansh, B = Yash, C = Vinayak); the absence rule (R7); keyword list v2 + precedence (§4.10); group-level 30-min merge window + rejecting invalid reports (§4.1); risk is derived data (no version bump, no NaN) (§4.2); `Event` → `DeskEvent`, the `night` field, `listEvents` (§6.2–6.4); `acceptOffer` as a DynamoDB transaction with retry; writes through AppSync + an `onChange` subscription; replay is Lambda-only (§6.5); public `simulateNight` limited to precomputed seeds (no WAF); root files owned by B + the lockfile overrides; this team's AWS setup (R5); Vinayak away until Fri morning (§7).
 - **v2.2 (17 Dec, 12:50):** added **R9: official rules compliance** (from the rules page dated 16 Dec): verification timing for the fast track, naming every member, credits & licences, the submission checklist, a named submitter.
 - **v2.1 (17 Dec, 12:45):** added **R8: AWS is mandatory and visible.** `/replay` now calls the `simulateNight` Lambda (no browser-only demo path), Amplify Hosting is P0, there's a "How this runs on AWS" panel, `docs/aws-proof/`, and at least 30 s of AWS in the video.
