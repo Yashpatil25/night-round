@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Metrics, Shelter } from '../../../shared/types';
 import { cacheKey, checkEdits, FIXED_NIGHTS, SEEDS, shelterHash, type Simulator } from './contract';
-import { callerOf, makeHandler, NOT_PRECOMPUTED, summarise, type Cache, type Cached } from './handler';
+import { callerOf, DAILY_LIMIT, istDay, makeHandler, PUBLIC_RUNS_PER_DAY, summarise, type Cache, type Cached } from './handler';
 import { stubSimulator } from './stub';
 
 const shelter = (id: string, over: Partial<Shelter> = {}): Shelter => ({
@@ -35,9 +35,12 @@ const VAN = { sub: 'u-van', groups: ['van'] };
 function setup(engine: Simulator = stubSimulator, shelters = [shelter('NS113')]) {
   const { cache, store } = memoryCache();
   let runs = 0;
+  let now = new Date('2026-12-17T12:00:00Z');
+  const slots = new Map<string, number>(); // same rule as the DynamoDB conditional ADD
+  const takeRun = async (day: string, cap: number) => ((slots.get(day) ?? 0) < cap ? (slots.set(day, (slots.get(day) ?? 0) + 1), true) : false);
   const counted: Simulator = { version: engine.version, run: (i) => (runs++, engine.run(i)) };
-  const h = makeHandler({ cache, shelters: async () => shelters, engine: counted, now: () => new Date('2026-12-17T12:00:00Z') });
-  return { h, store, runs: () => runs };
+  const h = makeHandler({ cache, shelters: async () => shelters, engine: counted, now: () => now, takeRun });
+  return { h, store, runs: () => runs, slots, setNow: (d: string) => (now = new Date(d)) };
 }
 
 test('the fixed set is 3 nights × 20 seeds, starting with the reference night', () => {
@@ -155,13 +158,8 @@ test('precompute (direct invoke only) fills the whole fixed set once', async () 
   assert.equal(runs(), 120);
 });
 
-test('public API key: reads only the precomputed fixed set, never starts a Lambda run (§6.4 cost cap)', async () => {
-  const { h, runs } = setup();
-  const sim = { date: '2026-01-06', seed: 4, strategy: 'base' };
-  await assert.rejects(h({ fieldName: 'simulateNight', arguments: sim }), (e: Error) => e.message === NOT_PRECOMPUTED);
-  await assert.rejects(h({ fieldName: 'simulateNight', arguments: sim, identity: null }), /NOT_PRECOMPUTED/);
-  await assert.rejects(h({ fieldName: 'compareNights', arguments: { date: '2026-01-06' } }), /NOT_PRECOMPUTED/);
-  assert.equal(runs(), 0, 'a cache miss from the public key computes nothing');
+test('public API key: cache hits are free, so the precomputed fixed set never uses a slot', async () => {
+  const { h, runs, slots } = setup();
   await h({ precompute: true });
   assert.equal(runs(), 120);
   for (const date of FIXED_NIGHTS) for (const seed of SEEDS) for (const strategy of ['nr', 'base']) {
@@ -171,20 +169,55 @@ test('public API key: reads only the precomputed fixed set, never starts a Lambd
   const c: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-07' } });
   assert.equal(c.rows.length, 20);
   assert.equal(runs(), 120, 'all 120 public reads + a public compare served from the cache');
+  assert.equal(slots.size, 0, 'no slot taken');
 });
 
-test('edits need the desk group: public key and van are refused before anything runs', async () => {
-  const { h, runs } = setup();
-  const edits = [{ kind: 'addReport', t: '2026-01-06T23:00:00+05:30', lat: 28.65, lng: 77.23, category: 'woman', count: 1 }];
-  const args = { date: '2026-01-06', seed: 2, strategy: 'nr', edits };
-  for (const identity of [undefined, null, VAN, { sub: 'u-x', groups: null }, { groups: ['desk'] } /* no sub: not Cognito */])
-    await assert.rejects(h({ fieldName: 'simulateNight', arguments: args, identity: identity as any }), /UNAUTHORIZED: edits need a desk sign-in/);
-  assert.equal(runs(), 0);
-  const ok: any = await h({ fieldName: 'simulateNight', arguments: args, identity: DESK });
-  assert.equal(ok.cached, false);
-  await assert.rejects(h({ fieldName: 'simulateNight', arguments: args }), /UNAUTHORIZED/, 'even a cached edited result stays desk-only');
-  assert.equal(runs(), 1);
-  await assert.rejects(h({ fieldName: 'simulateNight', arguments: { ...args, edits: '[]' } }), /NOT_PRECOMPUTED/, 'empty edits = a plain public read: cache only');
+test('public API key: a fresh run (a miss, or edits) takes one slot; the same request again is a free cache hit', async () => {
+  const { h, runs, slots } = setup();
+  const day = '2026-12-17';
+  const plain = { date: '2026-01-06', seed: 4, strategy: 'base' };
+  const r: any = await h({ fieldName: 'simulateNight', arguments: plain }); // e.g. after a reseed, before the precompute
+  assert.equal(r.cached, false);
+  await h({ fieldName: 'simulateNight', arguments: plain, identity: null });
+  assert.equal(slots.get(day), 1);
+  const edits = JSON.stringify([{ kind: 'silenceVan', vanId: 'van-B', t: '2026-01-06T23:25:00+05:30' }]);
+  await h({ fieldName: 'simulateNight', arguments: { ...plain, edits } });
+  await h({ fieldName: 'simulateNight', arguments: { ...plain, edits } });
+  assert.equal(slots.get(day), 2, 'a repeated identical edit is free');
+  await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [4, 5] } }); // seed 4 base cached; 3 misses
+  assert.equal(slots.get(day), 5);
+  assert.equal(runs(), 5);
+});
+
+test('public API key: after the daily cap, fresh runs get DAILY_LIMIT; cache hits and signed-in users still work; resets at midnight IST', async () => {
+  const { h, runs, slots, setNow } = setup();
+  const arg = (seed: number, vanId = 'van-B') =>
+    ({ date: '2026-01-06', seed, strategy: 'nr', edits: [{ kind: 'silenceVan', vanId, t: '2026-01-06T23:25:00+05:30' }] });
+  for (let i = 0; i < PUBLIC_RUNS_PER_DAY; i++) await h({ fieldName: 'simulateNight', arguments: arg(1 + (i % 20), `van-${i}`) });
+  assert.equal(runs(), PUBLIC_RUNS_PER_DAY);
+  await assert.rejects(h({ fieldName: 'simulateNight', arguments: arg(1, 'van-new') }), (e: Error) => e.message === DAILY_LIMIT);
+  await assert.rejects(h({ fieldName: 'compareNights', arguments: { date: '2026-01-07' } }), /DAILY_LIMIT/);
+  assert.equal(runs(), PUBLIC_RUNS_PER_DAY, 'nothing ran past the cap');
+  const hit: any = await h({ fieldName: 'simulateNight', arguments: arg(1, 'van-0') });
+  assert.equal(hit.cached, true, 'cached results still served');
+  for (const identity of [DESK, VAN]) await h({ fieldName: 'simulateNight', arguments: arg(2, `new-${identity.sub}`), identity });
+  assert.equal(runs(), PUBLIC_RUNS_PER_DAY + 2, 'signed-in users are not capped');
+  setNow('2026-12-17T18:30:00Z'); // 00:00 IST on the 18th
+  await h({ fieldName: 'simulateNight', arguments: arg(1, 'van-new') });
+  assert.deepEqual([slots.get('2026-12-17'), slots.get('2026-12-18')], [PUBLIC_RUNS_PER_DAY, 1]);
+});
+
+test('public API key: the slot is taken before running, so a failed run still uses it', async () => {
+  const broken: Simulator = { version: 'broken-1', run: () => { throw new Error('engine crashed'); } };
+  const { h, slots } = setup(broken);
+  await assert.rejects(h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr' } }), /engine crashed/);
+  assert.equal(slots.get('2026-12-17'), 1);
+});
+
+test('istDay: the cap resets at midnight IST, not UTC', () => {
+  assert.equal(istDay(new Date('2026-12-17T18:29:59Z')), '2026-12-17');
+  assert.equal(istDay(new Date('2026-12-17T18:30:00Z')), '2026-12-18');
+  assert.equal(istDay(new Date('2026-12-17T00:00:00Z')), '2026-12-17');
 });
 
 test('callerOf: Cognito needs a sub; groups from the identity or the token claims', () => {

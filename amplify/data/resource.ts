@@ -183,7 +183,7 @@ const schema = a.schema({
     .authorization((allow) => [allow.groups(['van', 'desk'])]),
 
   // ---- Night simulation (§6.4). Public via the API key, but only for the fixed nights × seeds,
-  // served from the DynamoDB cache; edits are size-capped. The timeline is AWSJSON (shape owned by /core).
+  // served from the DynamoDB cache; public fresh runs (misses, edits) are capped per IST day; edits are size-capped. The timeline is AWSJSON (shape owned by /core).
   Strategy: a.enum(['nr', 'base']),
   SimMetrics: a.customType({
     highRiskInsideBy1am: a.integer().required(),

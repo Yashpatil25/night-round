@@ -1,6 +1,6 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { BatchGetCommand, DynamoDBDocumentClient, PutCommand, ScanCommand, type BatchGetCommandOutput } from '@aws-sdk/lib-dynamodb';
+import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { BatchGetCommand, DynamoDBDocumentClient, PutCommand, ScanCommand, UpdateCommand, type BatchGetCommandOutput } from '@aws-sdk/lib-dynamodb';
 import type { Metrics, Shelter } from '../../../shared/types';
 import {
   cacheKey, checkEdits, checkNight, checkSeed, checkStrategy, FIXED_NIGHTS, replayNight, SEEDS, shelterHash, STRATEGIES,
@@ -13,7 +13,11 @@ export type Cache = {
   get(keys: string[], withTimeline: boolean): Promise<Map<string, Cached>>;
   put(key: string, value: Required<Cached>, expiresAt?: number): Promise<void>;
 };
-export type Deps = { cache: Cache; shelters(): Promise<Shelter[]>; engine: Simulator; now(): Date };
+export type Deps = {
+  cache: Cache; shelters(): Promise<Shelter[]>; engine: Simulator; now(): Date;
+  /** Takes one of today's public run slots (atomic); false once `cap` are used. */
+  takeRun(day: string, cap: number): Promise<boolean>;
+};
 
 export type SimResult = Required<Cached> & { date: string; seed: number; strategy: Strategy; night: string; cached: boolean };
 export type CompareRow = { seed: number; nr: Metrics; base: Metrics };
@@ -21,9 +25,10 @@ export type MetricSummary = { metric: keyof Metrics; nrMean: number; nrMin: numb
 export type CompareResult = { date: string; engine: string; rows: CompareRow[]; summary: MetricSummary[] };
 
 /**
- * Who is asking (§6.4 cost cap, no WAF). Public = the API key: it may only READ the precomputed
- * fixed set, so it can never start a Lambda run. Signed-in users (Cognito) may fill a fixed-set cache
- * miss; edits (fresh runs) need the desk group. Fails closed: no Cognito identity means public.
+ * Who is asking (§6.4 cost cap, no WAF). Cache hits are free for everyone. Public = the API key: each
+ * fresh run (a cache miss, with or without edits) takes one of PUBLIC_RUNS_PER_DAY slots for the IST day;
+ * then it gets DAILY_LIMIT until midnight IST, while cached replays keep working. Signed-in users (Cognito)
+ * are not capped. Fails closed: no Cognito identity means public.
  */
 export type Caller = { kind: 'public' } | { kind: 'cognito'; groups: string[] } | { kind: 'system' };
 export type AppSyncIdentity = { sub?: string; groups?: string[] | null; claims?: Record<string, unknown> } | null;
@@ -32,12 +37,20 @@ export function callerOf(identity: AppSyncIdentity | undefined): Caller {
   const groups = identity.groups ?? (identity.claims?.['cognito:groups'] as string[] | undefined) ?? [];
   return { kind: 'cognito', groups: Array.isArray(groups) ? groups : [] };
 }
-export const NOT_PRECOMPUTED = 'NOT_PRECOMPUTED: this result is not in the cache yet; ask the team to run the precompute';
+export const PUBLIC_RUNS_PER_DAY = 200; // worst case 200 × 30 s × 0.5 GB = 3,000 GB-s a day, inside the Lambda free tier
+export const DAILY_LIMIT = `DAILY_LIMIT: today's ${PUBLIC_RUNS_PER_DAY} public runs are used up; cached replays still work. Try again after midnight IST.`;
+/** The IST calendar day of a moment, e.g. "2026-12-17" (the public cap resets at midnight IST). */
+export const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
 
 const EDITED_TTL_S = 24 * 3600; // results for interactive edits expire after a day; the fixed set never does
 const MAX_TIMELINE_BYTES = 350_000; // gzip; DynamoDB items max out at 400 KB
 
 export function makeHandler(deps: Deps) {
+  // Counted before the run starts, so a run that fails still uses its slot.
+  async function allowRun(caller: Caller) {
+    if (caller.kind === 'public' && !(await deps.takeRun(istDay(deps.now()), PUBLIC_RUNS_PER_DAY))) fail(DAILY_LIMIT);
+  }
+
   async function run(date: string, seed: number, strategy: Strategy, edits: Edit[], shelters: Shelter[], key: string): Promise<Required<Cached>> {
     const out = deps.engine.run({ night: replayNight(date, seed), date, seed, strategy, shelters, edits });
     const value = { engine: deps.engine.version, computedAt: deps.now().toISOString(), metrics: out.metrics, timeline: out.timeline };
@@ -49,16 +62,12 @@ export function makeHandler(deps: Deps) {
   async function simulateNight(args: Record<string, unknown>, caller: Caller): Promise<SimResult> {
     const date = checkNight(args.date), seed = checkSeed(args.seed), strategy = checkStrategy(args.strategy);
     const edits = checkEdits(args.edits);
-    if (edits.length && !(caller.kind === 'cognito' && caller.groups.includes('desk')))
-      throw new Error('UNAUTHORIZED: edits need a desk sign-in (the public replay serves precomputed results only)');
     const shelters = await deps.shelters();
     const key = cacheKey(deps.engine.version, shelterHash(shelters), date, seed, strategy, edits);
     const hit = (await deps.cache.get([key], true)).get(key);
     const value = hit?.timeline
       ? { engine: hit.engine, computedAt: hit.computedAt, metrics: hit.metrics, timeline: hit.timeline } // only these, never stored internals
-      : caller.kind === 'public'
-        ? fail(NOT_PRECOMPUTED)
-        : await run(date, seed, strategy, edits, shelters, key);
+      : (await allowRun(caller), await run(date, seed, strategy, edits, shelters, key));
     return { date, seed, strategy, night: replayNight(date, seed), cached: !!hit?.timeline, ...value };
   }
 
@@ -75,7 +84,7 @@ export function makeHandler(deps: Deps) {
     const metricsFor = async (seed: number, s: Strategy) => {
       const hit = hits.get(keyOf(seed, s));
       if (hit) return hit.metrics;
-      if (caller.kind === 'public') fail(NOT_PRECOMPUTED);
+      await allowRun(caller);
       computed++;
       return (await run(date, seed, s, [], shelters, keyOf(seed, s))).metrics;
     };
@@ -152,6 +161,24 @@ const dynamoCache = (table: string): Cache => ({
   },
 });
 
+// One counter item per IST day in the cache table; TTL removes it two days later.
+async function takeRun(table: string, day: string, cap: number): Promise<boolean> {
+  try {
+    await db.send(new UpdateCommand({
+      TableName: table,
+      Key: { key: `cap#${day}` },
+      UpdateExpression: 'ADD #n :one SET expiresAt = if_not_exists(expiresAt, :exp)',
+      ConditionExpression: 'attribute_not_exists(#n) OR #n < :cap',
+      ExpressionAttributeNames: { '#n': 'n' },
+      ExpressionAttributeValues: { ':one': 1, ':cap': cap, ':exp': Math.floor(Date.parse(`${day}T00:00:00+05:30`) / 1000) + 2 * 86400 },
+    }));
+    return true;
+  } catch (e) {
+    if (e instanceof ConditionalCheckFailedException) return false;
+    throw e;
+  }
+}
+
 async function loadShelters(table: string): Promise<Shelter[]> {
   const items: Record<string, any>[] = [];
   let start: Record<string, any> | undefined;
@@ -172,4 +199,5 @@ export const handler = makeHandler({
   shelters: () => loadShelters(process.env.SHELTER_TABLE!),
   engine: stubSimulator, // swap for @core's simulate() when it lands; the version change invalidates the cache
   now: () => new Date(),
+  takeRun: (day, cap) => takeRun(process.env.SIMCACHE_TABLE!, day, cap),
 });
