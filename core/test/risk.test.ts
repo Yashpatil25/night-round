@@ -147,18 +147,56 @@ describe('risk: high risk = 50 or more', () => {
   });
 });
 
+describe('risk: bad input throws (PR #6 review)', () => {
+  const s = night([report(at('23:30'), 'woman')]);
+  const spot = s.spots[0]!;
+
+  it.each<[string, number, string, RegExp]>([
+    ['NaN temperature', NaN, at('23:30'), /tempC NaN is not a valid temperature/],
+    ['infinite temperature', Infinity, at('23:30'), /tempC Infinity/],
+    ['a bad time', 3, 'not-a-date', /now "not-a-date" is not a valid time/],
+    ['an empty time', 3, '', /now "" is not a valid time/],
+  ])('%s → clear error, never a NaN score', (_, tempC, now, message) => {
+    expect(() => risk(spot, tempC, now, s.reports)).toThrow(message);
+  });
+
+  it('a spot with a corrupt createdAt → clear error', () => {
+    expect(() => risk({ ...spot, createdAt: 'not-a-date' }, 3, at('23:30'), s.reports)).toThrow(/createdAt "not-a-date"/);
+  });
+});
+
 describe('rescore', () => {
-  it('updates active spots and bumps the version only when the score changes', () => {
+  it('updates active spots and never bumps the version (risk is derived data, PR #6)', () => {
     const s = night([report(at('23:30'), 'woman')]);
     const v0 = s.spots[0]!.version;
     const a = rescore(s, 3, at('23:30'));
     expect(a.spots[0]!.risk.total).toBe(46);
-    expect(a.spots[0]!.version).toBe(v0 + 1);
+    expect(a.spots[0]!.version).toBe(v0);
     const b = rescore(a, 3, at('23:45')); // nothing changed
     expect(b).toBe(a);
     const c = rescore(b, 3, at('00:00')); // +5 wait
     expect(c.spots[0]!.risk.total).toBe(51);
-    expect(c.spots[0]!.version).toBe(v0 + 2);
+    expect(c.spots[0]!.version).toBe(v0);
+  });
+
+  it('does not touch the input state', () => {
+    const s = night([report(at('23:30'), 'woman')]);
+    rescore(s, 3, at('23:30'));
+    expect(s.spots[0]!.risk.total).toBe(0);
+  });
+
+  it('rejects NaN instead of re-scoring (and so never touches the version)', () => {
+    const s = rescore(night([report(at('23:30'), 'woman')]), 3, at('23:30'));
+    for (let i = 0; i < 3; i++) {
+      expect(() => rescore(s, NaN, at('23:30'))).toThrow(/tempC NaN/);
+      expect(() => rescore(s, 3, 'not-a-date')).toThrow(/now "not-a-date"/);
+    }
+    expect(s.spots[0]!.version).toBe(0);
+    expect(s.spots[0]!.risk.total).toBe(46);
+  });
+
+  it('rejects bad input even when no spot is active', () => {
+    expect(() => rescore(emptyState(NIGHT), NaN, at('23:30'))).toThrow(/rescore: tempC NaN/);
   });
 
   it('leaves finished spots alone', () => {
