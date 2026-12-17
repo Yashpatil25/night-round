@@ -23,8 +23,13 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 | `listShelters` | — | Shelters |
 | `listEvents` | — | Event log (`DeskEvent` in `shared/types.ts`; the Amplify model is `Event`). Amplify also generates `listEventByNightAndT(night, t?)` for one night, sorted by time. |
 | `getStatus` | `token` | The reporter's status line only. |
-| `simulateNight` | `date, seed, strategy, edits?` | `{ timeline, metrics }`. Lambda running `/core`, cached in DynamoDB. Public via an API key with rate limiting. |
-| `compareNights` | `date, seeds[]` | Metrics table. |
+| `simulateNight` | `date, seed, strategy ('nr' \| 'base'), edits?` | `{ date, seed, strategy, night, engine, cached, computedAt, metrics, timeline }`. Lambda running `/core`, cached in DynamoDB. Only the fixed set: nights `2026-01-06` (default), `2026-01-05`, `2026-01-07` (the last two are placeholders until A's night config) × seeds 1–20. **Public (API key): reads the precomputed cache only** (`NOT_PRECOMPUTED` on a miss). **`edits` need a desk sign-in** (`UNAUTHORIZED` otherwise); at most 5, kinds `addReport` / `silenceVan`. |
+| `compareNights` | `date, seeds[]?` | `{ date, engine, rows: [{ seed, nr, base }], summary: [{ metric, nrMean, nrMin, nrMax, baseMean, baseMin, baseMax }] }`. Omit `seeds` for all 20. Same public rule: cache only. |
+
+**`timeline` is an AWSJSON string: call `JSON.parse(result.timeline)` before using it.** Shape (provisional until `/core`'s `simulate()` lands; today's results come from a stub, `engine: "stub-1"`, with every event text starting `[stub]`):
+```ts
+type Timeline = { night: string; events: DeskEvent[]; frames: { t: string; spots: Spot[]; vans: Van[]; shelters: { id: string; held: number; checkedIn: number }[] }[] };
+```
 
 ## Subscriptions
 - Spot, van and shelter updates.
