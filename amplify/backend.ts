@@ -1,5 +1,5 @@
 import { defineBackend } from '@aws-amplify/backend';
-import { Aspects, CfnResource, Tags, type IAspect } from 'aws-cdk-lib';
+import { Aspects, CfnResource, RemovalPolicy, Tags, type IAspect } from 'aws-cdk-lib';
 import { CfnFunction } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
 import type { IConstruct } from 'constructs';
@@ -21,6 +21,7 @@ class OneDayLambdaLogs implements IAspect {
       retentionInDays: 1,
       tags: [{ key: 'project', value: 'winter-hacks' }],
     });
+    logs.applyRemovalPolicy(RemovalPolicy.DESTROY); // branch deploys reject stateful resources without one
     node.addPropertyOverride('LoggingConfig.LogGroup', logs.ref);
   }
 }
