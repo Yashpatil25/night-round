@@ -12,7 +12,27 @@ export const FIRST_STATUS_LINE = 'Reported. Finding a van and a bed.';
 
 export type MergeResult = 'same' | 'different' | 'new';
 
+const CATEGORIES = new Set(['man', 'woman', 'child', 'family']);
+
+/** Minutes between two ISO times. NaN if either is invalid, so callers must test "within", never "beyond". */
 const minutesBetween = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 60_000;
+const withinWindow = (a: string, b: string) => minutesBetween(a, b) <= MERGE_WINDOW_MIN; // false for NaN
+
+/** Rejects a report /core can't place safely, with a clear error. */
+export function validateReport(r: Report): void {
+  const bad = (why: string): never => {
+    throw new Error(`addReport: invalid report ${JSON.stringify(r?.id)}: ${why}`);
+  };
+  if (typeof r?.id !== 'string' || r.id === '') bad('id must be a non-empty string');
+  if (typeof r.t !== 'string' || !Number.isFinite(Date.parse(r.t))) bad(`t ${JSON.stringify(r.t)} is not a valid time`);
+  if (!Number.isFinite(r.lat) || r.lat < -90 || r.lat > 90) bad(`lat ${r.lat} is not a valid latitude`);
+  if (!Number.isFinite(r.lng) || r.lng < -180 || r.lng > 180) bad(`lng ${r.lng} is not a valid longitude`);
+  if (!CATEGORIES.has(r.category)) bad(`category ${JSON.stringify(r.category)} is not man/woman/child/family`);
+  if (!Number.isInteger(r.count) || r.count < 1) bad(`count ${r.count} must be a whole number of at least 1`);
+  for (const f of ['elderly', 'injured', 'intoxicated', 'noBlanket'] as const) {
+    if (typeof r.flags?.[f] !== 'boolean') bad(`flags.${f} must be true or false`);
+  }
+}
 
 /** Spot ids carry the night key so they never collide across nights or replays: "2026-01-06:spot-1". */
 export const spotId = (night: string, n: number) => `${night}:spot-${n}`;
@@ -28,17 +48,35 @@ const groupFor = (r: Report): Group => ({
   heldBeds: 0,
 });
 
-const sameGroup = (g: Group, r: Report) =>
-  g.category === r.category && g.count === r.count && g.elderly === r.flags.elderly;
+/**
+ * A report counts as an existing group only if category, count and elderly all match AND that group's
+ * own latest report is within 30 min. (The spot can stay alive on other people's reports; an old group can't.)
+ */
+const sameGroup = (g: Group, r: Report, timeOf: Map<string, string>) =>
+  g.category === r.category &&
+  g.count === r.count &&
+  g.elderly === r.flags.elderly &&
+  withinWindow(latestOf(g, timeOf), r.t);
+
+/** The group's latest report time ('' → NaN → never within the window, if no time is known). */
+function latestOf(g: Group, timeOf: Map<string, string>): string {
+  let latest = '';
+  for (const id of g.reportIds) {
+    const t = timeOf.get(id);
+    if (t !== undefined && (latest === '' || Date.parse(t) > Date.parse(latest))) latest = t;
+  }
+  return latest;
+}
 
 /** The nearest active spot within 150 m whose latest report is within 30 min; ties go to the older spot. */
 function findSpot(spots: Spot[], r: Report): Spot | undefined {
   let best: { spot: Spot; d: number } | undefined;
   for (const spot of spots) {
     if (!ACTIVE_STATUSES.includes(spot.status)) continue;
-    if (minutesBetween(spot.lastReportAt, r.t) > MERGE_WINDOW_MIN) continue;
+    // "Skip unless within": NaN (a bad time or coordinate) fails these checks, so it never merges.
+    if (!withinWindow(spot.lastReportAt, r.t)) continue;
     const d = distanceM(spot, r);
-    if (d > MERGE_RADIUS_M) continue;
+    if (!(d <= MERGE_RADIUS_M)) continue;
     if (!best || d < best.d) best = { spot, d }; // strict <: earlier (older) spot keeps a tie
   }
   return best?.spot;
@@ -48,10 +86,12 @@ export function addReport(
   state: NightState,
   report: Report,
 ): { state: NightState; spotId: string; merged: MergeResult } {
+  validateReport(report);
   const target = findSpot(state.spots, report);
 
   if (!target) {
     const spot: Spot = {
+      // Ids count spots, so spots must never be removed from state.spots (finished ones only change status).
       id: spotId(state.night, state.spots.length + 1),
       lat: report.lat,
       lng: report.lng,
@@ -74,7 +114,8 @@ export function addReport(
     };
   }
 
-  const i = target.groups.findIndex((g) => sameGroup(g, report));
+  const timeOf = new Map(state.reports.map((r) => [r.id, r.t]));
+  const i = target.groups.findIndex((g) => sameGroup(g, report, timeOf));
   const groups =
     i >= 0
       ? target.groups.map((g, j) => (j === i ? { ...g, reportIds: [...g.reportIds, report.id] } : g))

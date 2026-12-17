@@ -164,6 +164,77 @@ describe('addReport', () => {
   });
 });
 
+describe('group window (PR #5 review)', () => {
+  it("a same-looking report only joins a group whose own latest report is within 30 min", () => {
+    // woman 23:00, men keep the spot alive, woman 00:40 → 2 women, not 'same'
+    const { state, merged } = run([
+      report(at('23:00'), 'woman'),
+      report(at('23:20'), 'man'),
+      report(at('23:45'), 'man'),
+      report(at('00:10'), 'man'),
+      report(at('00:40'), 'woman'),
+    ]);
+    expect(merged).toEqual(['new', 'different', 'same', 'same', 'different']);
+    expect(state.spots).toHaveLength(1);
+    const women = state.spots[0]!.groups.filter((g) => g.category === 'woman');
+    expect(women).toHaveLength(2);
+    expect(headCount(state.spots[0]!)).toBe(3);
+  });
+
+  it("counts from the group's latest report, not its first", () => {
+    const joined = run([report(at('23:00'), 'woman'), report(at('23:25'), 'woman'), report(at('23:50'), 'woman')]);
+    expect(joined.merged).toEqual(['new', 'same', 'same']);
+    const apart = run([report(at('23:00'), 'woman'), report(at('23:25'), 'woman'), report(at('23:45'), 'man'), report(at('00:10'), 'woman')]);
+    expect(apart.merged).toEqual(['new', 'same', 'different', 'different']);
+  });
+
+  it('a group exactly 30 min old still matches', () => {
+    expect(run([report(at('23:00'), 'woman'), report(at('23:15'), 'man'), report(at('23:30'), 'woman')]).merged).toEqual([
+      'new',
+      'different',
+      'same',
+    ]);
+  });
+});
+
+describe('invalid input never merges (PR #5 review)', () => {
+  const base = () => report(at('23:30'), 'woman');
+
+  it.each<[string, (r: Report) => Report, RegExp]>([
+    ['a bad time', (r) => ({ ...r, t: 'not-a-date' }), /t "not-a-date" is not a valid time/],
+    ['NaN lat', (r) => ({ ...r, lat: NaN }), /lat NaN is not a valid latitude/],
+    ['NaN lng', (r) => ({ ...r, lng: NaN }), /lng NaN is not a valid longitude/],
+    ['lat out of range', (r) => ({ ...r, lat: 128.6 }), /not a valid latitude/],
+    ['count 0', (r) => ({ ...r, count: 0 }), /count 0/],
+    ['count 1.5', (r) => ({ ...r, count: 1.5 }), /count 1.5/],
+    ['an unknown category', (r) => ({ ...r, category: 'dog' as Report['category'] }), /category "dog"/],
+    ['an empty id', (r) => ({ ...r, id: '' }), /id must be/],
+    ['a missing flag', (r) => ({ ...r, flags: { ...r.flags, injured: undefined as unknown as boolean } }), /flags.injured/],
+  ])('rejects %s with a clear error, before touching state', (_, mutate, message) => {
+    const start = run([base()]).state;
+    expect(() => addReport(start, mutate(report(at('23:31'), 'woman')))).toThrow(message);
+    expect(start.spots[0]!.groups[0]!.reportIds).toHaveLength(1);
+  });
+
+  it('a spot with a corrupt time never takes a report ("skip unless within")', () => {
+    const s = run([base()]).state;
+    const corrupt: NightState = { ...s, spots: s.spots.map((sp) => ({ ...sp, lastReportAt: 'not-a-date' })) };
+    expect(addReport(corrupt, report(at('23:31'), 'woman')).merged).toBe('new');
+  });
+
+  it('a spot with a corrupt coordinate never takes a report', () => {
+    const s = run([base()]).state;
+    const corrupt: NightState = { ...s, spots: s.spots.map((sp) => ({ ...sp, lat: NaN })) };
+    expect(addReport(corrupt, report(at('23:31'), 'woman')).merged).toBe('new');
+  });
+
+  it('a group whose report time is unknown never matches', () => {
+    const s = run([base()]).state;
+    const corrupt: NightState = { ...s, reports: s.reports.map((r) => ({ ...r, t: 'not-a-date' })) };
+    expect(addReport(corrupt, report(at('23:31'), 'woman')).merged).toBe('different');
+  });
+});
+
 describe('splitGroup ("These are different people")', () => {
   const twoWomen = () => run([report(at('23:30'), 'woman'), report(at('23:35'), 'woman')]).state;
 
@@ -241,6 +312,11 @@ describe('merging properties', () => {
           // consecutive reports in a spot are at most 30 min apart
           for (let i = 1; i < mine.length; i++) {
             expect(Date.parse(mine[i]!.t) - Date.parse(mine[i - 1]!.t)).toBeLessThanOrEqual(30 * 60_000);
+          }
+          // inside a group, each report is within 30 min of the group's previous report
+          for (const g of spot.groups) {
+            const times = g.reportIds.map((id) => Date.parse(mine.find((x) => x.id === id)!.t));
+            for (let i = 1; i < times.length; i++) expect(times[i]! - times[i - 1]!).toBeLessThanOrEqual(30 * 60_000);
           }
           // every report sits in exactly one group, and groups match their reports
           const ids = spot.groups.flatMap((g) => g.reportIds);

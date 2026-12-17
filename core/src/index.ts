@@ -6,6 +6,7 @@ export {
   splitGroup,
   spotId,
   headCount,
+  validateReport,
   MERGE_RADIUS_M,
   MERGE_WINDOW_MIN,
   type MergeResult,
