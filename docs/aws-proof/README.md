@@ -24,9 +24,9 @@ File names: `NN-service-what.png` (e.g. `01-amplify-app-deployed.png`). Tick a r
 | # | Service | When | Console page | What must be visible | Done |
 |---|---|---|---|---|---|
 | 09 | Lambda | #14 merged | `…simulatelambda…` → Monitor → View CloudWatch logs | One `simulateNight` invocation (the judge's "Replay a real night" click) | ☐ |
-| 10 | DynamoDB | #14 merged + shelters seeded | SimCache → Explore items | 120 precomputed results (`sim#…` keys); item count | ☐ |
+| 10 | DynamoDB | #14 merged + shelters seeded + /core engine swapped in (not the stub) | SimCache → Explore items | 120 precomputed results (`sim#…` keys); item count | ☐ |
 | 11 | DynamoDB | Shelters seeded | Shelter → Explore items | Real DUSIB NS codes, capacities, `occupancyDate` | ☐ |
-| 12 | AppSync | #14 merged | Queries editor (API key auth) | `simulateNight` returning `cached: true` with metrics | ☐ |
+| 12 | AppSync | #14 merged + /core engine swapped in (not the stub) | Queries editor (API key auth) | `simulateNight` returning `cached: true` with metrics | ☐ |
 | 13 | DynamoDB | First Live run | Spot → an item, before and after a van accepts | `status` offered → assigned, `version` +1 (the conditional write) | ☐ |
 | 14 | Cognito | Demo accounts created | User pools → the pool → Groups | `desk` and `van` groups with the demo users (emails blurred) | ☐ |
 
