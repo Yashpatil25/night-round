@@ -25,7 +25,7 @@ function report(
   seq += 1;
   const p = o.at ?? GATE_1;
   return {
-    id: `r${seq}`, t, lat: p.lat, lng: p.lng, place: 'Jama Masjid Gate 1', category, count,
+    id: `r${seq}`, night: NIGHT, t, lat: p.lat, lng: p.lng, place: 'Jama Masjid Gate 1', category, count,
     flags: { elderly: o.elderly ?? false, injured: o.injured ?? false, intoxicated: false, noBlanket: false },
     statusToken: `tok${seq}`, synthetic: true,
   };
