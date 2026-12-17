@@ -24,7 +24,7 @@ export const HIGH_RISK = 50;
  * Risk for one spot at `now`, given the hourly temperature in °C.
  * `reports` may be all of the night's reports; only this spot's are used (the injured flag lives on reports).
  */
-export function risk(spot: Spot, tempC: number, now: string, reports: readonly Report[]): Risk {
+export function risk(spot: Spot, reports: readonly Report[], tempC: number, now: string): Risk {
   validateRiskInput(spot, tempC, now);
   const who = Math.max(
     0,
@@ -73,7 +73,7 @@ export function rescore(state: NightState, tempC: number, now: string): NightSta
   let changed = false;
   const spots = state.spots.map((s) => {
     if (!ACTIVE_STATUSES.includes(s.status)) return s;
-    const r = risk(s, tempC, now, state.reports);
+    const r = risk(s, state.reports, tempC, now);
     if (sameRisk(r, s.risk)) return s;
     changed = true;
     return { ...s, risk: r };

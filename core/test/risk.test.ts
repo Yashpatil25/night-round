@@ -38,7 +38,7 @@ function night(reports: Report[]): NightState {
 /** Risk of the first spot. */
 function riskOf(reports: Report[], tempC: number, now: string): Risk {
   const s = night(reports);
-  return risk(s.spots[0]!, tempC, now, s.reports);
+  return risk(s.spots[0]!, s.reports, tempC, now);
 }
 
 describe('risk: who', () => {
@@ -116,8 +116,8 @@ describe('risk: extra people and injured', () => {
   it("only this spot's reports count", () => {
     const s = night([report(at('23:30'), 'man'), report(at('23:31'), 'man', 1, { injured: true, at: near(1000) })]);
     expect(s.spots).toHaveLength(2);
-    expect(risk(s.spots[0]!, 15, at('23:31'), s.reports).injured).toBe(0);
-    expect(risk(s.spots[1]!, 15, at('23:31'), s.reports).injured).toBe(20);
+    expect(risk(s.spots[0]!, s.reports, 15, at('23:31')).injured).toBe(0);
+    expect(risk(s.spots[1]!, s.reports, 15, at('23:31')).injured).toBe(20);
   });
 });
 
@@ -157,11 +157,11 @@ describe('risk: bad input throws (PR #6 review)', () => {
     ['a bad time', 3, 'not-a-date', /now "not-a-date" is not a valid time/],
     ['an empty time', 3, '', /now "" is not a valid time/],
   ])('%s → clear error, never a NaN score', (_, tempC, now, message) => {
-    expect(() => risk(spot, tempC, now, s.reports)).toThrow(message);
+    expect(() => risk(spot, s.reports, tempC, now)).toThrow(message);
   });
 
   it('a spot with a corrupt createdAt → clear error', () => {
-    expect(() => risk({ ...spot, createdAt: 'not-a-date' }, 3, at('23:30'), s.reports)).toThrow(/createdAt "not-a-date"/);
+    expect(() => risk({ ...spot, createdAt: 'not-a-date' }, s.reports, 3, at('23:30'))).toThrow(/createdAt "not-a-date"/);
   });
 });
 
@@ -230,15 +230,15 @@ describe('risk properties', () => {
           const st = night(reports);
           const now = new Date(ms + laterMin * 60_000).toISOString();
           for (const spot of st.spots) {
-            const r = risk(spot, tempC, now, st.reports);
+            const r = risk(spot, st.reports, tempC, now);
             expect(r.total).toBe(r.who + r.cold + r.wait + r.extra + r.injured);
             for (const part of [r.who, r.cold, r.wait, r.extra, r.injured]) expect(part).toBeGreaterThanOrEqual(0);
             expect(r.wait).toBeLessThanOrEqual(30);
             expect([12, 25, 28, 30, 35]).toContain(r.who);
             expect([0, 20]).toContain(r.injured);
-            expect(risk(spot, tempC - 1, now, st.reports).total).toBeGreaterThanOrEqual(r.total);
+            expect(risk(spot, st.reports, tempC - 1, now).total).toBeGreaterThanOrEqual(r.total);
             const later = new Date(Date.parse(now) + 30 * 60_000).toISOString();
-            expect(risk(spot, tempC, later, st.reports).total).toBeGreaterThanOrEqual(r.total);
+            expect(risk(spot, st.reports, tempC, later).total).toBeGreaterThanOrEqual(r.total);
           }
         },
       ),
