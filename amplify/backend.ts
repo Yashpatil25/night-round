@@ -43,6 +43,7 @@ tableNames.SimCache = simCache.tableName;
 // cache key changes with the engine version and the shelter data. Async invoke, so a slow precompute
 // never holds up the deploy; already-cached results are skipped. The helper Lambda gets 1-day logs
 // and the project tag from the aspects below, and may only invoke the simulate Lambda.
+// shortcut: the whole precompute runs in one 30 s invoke, fine for the stub; switch to one invoke per night when /core's simulate() lands.
 new AwsCustomResource(Stack.of(simLambda), 'SimPrecompute', {
   onUpdate: { // also runs on create
     service: 'Lambda',
