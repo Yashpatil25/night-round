@@ -1,5 +1,6 @@
 import { a, defineData, type ClientSchema } from '@aws-amplify/backend';
 import { mutations } from '../functions/mutations/resource';
+import { simulate } from '../functions/simulate/resource';
 
 // Mirrors shared/types.ts. Clients only READ these tables: every write goes through B's
 // custom mutations (Lambda, DynamoDB conditional writes on `version`), so model mutations are off.
@@ -180,6 +181,64 @@ const schema = a.schema({
     .returns(a.ref('Change'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.groups(['van', 'desk'])]),
+
+  // ---- Night simulation (§6.4). Public via the API key, but only for the fixed nights × seeds,
+  // served from the DynamoDB cache; public fresh runs (misses, edits) are capped per IST day; edits are size-capped. The timeline is AWSJSON (shape owned by /core).
+  Strategy: a.enum(['nr', 'base']),
+  SimMetrics: a.customType({
+    highRiskInsideBy1am: a.integer().required(),
+    highRiskReportedBy1am: a.integer().required(),
+    turnedAway: a.integer().required(),
+    avgWaitHighRiskMin: a.float().required(),
+    wastedTrips: a.integer().required(),
+    stillOutside4am: a.integer().required(),
+    underCountsFixed: a.integer().required(),
+    wrongMerges: a.integer().required(),
+    escalations: a.integer().required(),
+  }),
+  SimResult: a.customType({
+    date: a.string().required(),
+    seed: a.integer().required(),
+    strategy: a.ref('Strategy').required(),
+    night: a.string().required(),
+    engine: a.string().required(), // "stub-1" until @core's simulate() lands
+    cached: a.boolean().required(),
+    computedAt: a.datetime().required(),
+    metrics: a.ref('SimMetrics').required(),
+    timeline: a.json().required(),
+  }),
+  CompareRow: a.customType({
+    seed: a.integer().required(),
+    nr: a.ref('SimMetrics').required(),
+    base: a.ref('SimMetrics').required(),
+  }),
+  MetricSummary: a.customType({
+    metric: a.string().required(),
+    nrMean: a.float().required(),
+    nrMin: a.float().required(),
+    nrMax: a.float().required(),
+    baseMean: a.float().required(),
+    baseMin: a.float().required(),
+    baseMax: a.float().required(),
+  }),
+  CompareResult: a.customType({
+    date: a.string().required(),
+    engine: a.string().required(),
+    rows: a.ref('CompareRow').required().array().required(),
+    summary: a.ref('MetricSummary').required().array().required(),
+  }),
+  simulateNight: a
+    .query()
+    .arguments({ date: a.string().required(), seed: a.integer().required(), strategy: a.ref('Strategy').required(), edits: a.json() })
+    .returns(a.ref('SimResult'))
+    .handler(a.handler.function(simulate))
+    .authorization((allow) => [allow.publicApiKey(), allow.groups(['desk', 'van'])]),
+  compareNights: a
+    .query()
+    .arguments({ date: a.string().required(), seeds: a.integer().array() }) // omit seeds = all 20
+    .returns(a.ref('CompareResult'))
+    .handler(a.handler.function(simulate))
+    .authorization((allow) => [allow.publicApiKey(), allow.groups(['desk', 'van'])]),
 
   onChange: a
     .subscription()
