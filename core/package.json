@@ -1,0 +1,17 @@
+{
+  "name": "@night-round/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Night Round engine: pure, deterministic TypeScript (no AWS SDK, no I/O).",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "fast-check": "^5.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
