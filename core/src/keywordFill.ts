@@ -4,10 +4,11 @@ import type { Category, Report, ReportFlags } from '../../shared/types';
 // The reporter confirms the filled fields before sending.
 
 type FlagName = keyof ReportFlags;
+type CategoryKey = Exclude<Category, 'man'>;
 
-const CATEGORY_KEYWORDS: Record<Exclude<Category, 'man'>, string[]> = {
-  woman: ['aurat', 'mahila', 'ladki akeli'],
-  child: ['bachcha', 'baccha', 'chhota'],
+const CATEGORY_KEYWORDS: Record<CategoryKey, string[]> = {
+  woman: ['aurat', 'mahila', 'ladki akeli', 'akeli ladki'],
+  child: ['bachcha', 'baccha', 'bachchi', 'chhota', 'chhote', 'chhoti'],
   family: ['parivar', 'family', 'bal-bachche'],
 };
 
@@ -18,18 +19,27 @@ const FLAG_KEYWORDS: Record<FlagName, string[]> = {
   noBlanket: ['kambal nahi', 'thand'],
 };
 
-// When several categories match: a family covers the others, and a child outranks a lone woman.
-const CATEGORY_PRECEDENCE: Exclude<Category, 'man'>[] = ['family', 'child', 'woman'];
+// Keywords that must match as a whole word, not as a word start.
+// "chot" (injury) would otherwise match "chota / choti / chote" (small).
+const WHOLE_WORD = new Set(['chot']);
+
+// When several categories match, family > child > woman.
+// Exception: woman + child together (without a family keyword) means a family.
+const CATEGORY_PRECEDENCE: CategoryKey[] = ['family', 'child', 'woman'];
 
 /** Lowercase, turn anything that isn't a letter or digit into a space, collapse spaces. */
 export function normalise(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-/** Keyword matches at a word start, so suffixed forms ("ammaji", "budhiya") still count. */
+/**
+ * Keywords match at a word start, so suffixed forms ("ammaji", "budhiya") still count.
+ * Keywords in WHOLE_WORD must match the whole word.
+ */
 function hasKeyword(text: string, keyword: string): boolean {
   const k = normalise(keyword);
-  return (' ' + text).includes(' ' + k);
+  const padded = ' ' + text + ' ';
+  return WHOLE_WORD.has(keyword) ? padded.includes(' ' + k + ' ') : padded.includes(' ' + k);
 }
 
 export function keywordFill(note: string): Partial<Report> {
@@ -41,6 +51,8 @@ export function keywordFill(note: string): Partial<Report> {
     flags[name] = any(FLAG_KEYWORDS[name]);
   }
 
-  const category = CATEGORY_PRECEDENCE.find((c) => any(CATEGORY_KEYWORDS[c]));
+  const matched = CATEGORY_PRECEDENCE.filter((c) => any(CATEGORY_KEYWORDS[c]));
+  const category: CategoryKey | undefined =
+    matched.includes('woman') && matched.includes('child') ? 'family' : matched[0];
   return category ? { category, flags } : { flags };
 }

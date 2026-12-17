@@ -44,10 +44,20 @@ const table: Row[] = [
   ['budhi aurat, thand, kambal nahi', 'woman', f({ elderly: true, noBlanket: true })],
   ['buzurg aadmi nashe mein nahi, sharab pi hai', undefined, f({ elderly: true, intoxicated: true })],
 
+  // added keywords (PR #1 review)
+  ['chhote bachche', 'child', f()],
+  ['chhoti', 'child', f()],
+  ['bachchi ro rahi hai', 'child', f()],
+  ['akeli ladki', 'woman', f()],
+
   // category precedence: family > child > woman
   ['parivar ke saath chhota bachcha', 'family', f()],
-  ['aurat aur bachcha', 'child', f()],
   ['mahila ka parivar', 'family', f()],
+  ['chhota bachcha aur budha aadmi', 'child', f({ elderly: true })],
+  // woman + child together means a family
+  ['aurat aur bachcha', 'family', f()],
+  ['mahila, chhoti bachchi ke saath', 'family', f()],
+  ['akeli ladki aur baccha, thand', 'family', f({ noBlanket: true })],
 
   // empty / unrelated
   ['', undefined, f()],
@@ -56,6 +66,11 @@ const table: Row[] = [
 
   // false-positive guards
   ['chhota ladka', 'child', f()], // "chhota" must not set injured
+  ['chota bachcha', 'child', f()], // "chota" (small) is not "chot" (injury)
+  ['choti ladki', undefined, f()], // "choti" (small) is not "chot" (injury)
+  ['chote log', undefined, f()],
+  ['pair mein chot', undefined, f({ injured: true })], // "chot" as a whole word still counts
+  ['chot, khoon nikal raha', undefined, f({ injured: true })],
   ['ladki', undefined, f()], // "ladki" alone is not "ladki akeli"
   ['kambal hai', undefined, f()], // blanket present
   ['adadam', undefined, f()], // "dada" only at a word start
