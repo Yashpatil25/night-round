@@ -8,7 +8,7 @@ type CategoryKey = Exclude<Category, 'man'>;
 
 const CATEGORY_KEYWORDS: Record<CategoryKey, string[]> = {
   woman: ['aurat', 'mahila', 'ladki akeli', 'akeli ladki'],
-  child: ['bachcha', 'baccha', 'bachchi', 'chhota', 'chhote', 'chhoti'],
+  child: ['bachcha', 'baccha', 'bachchi', 'chhota', 'chhote', 'chhoti', 'choti ladki'],
   family: ['parivar', 'family', 'bal-bachche'],
 };
 
@@ -22,6 +22,10 @@ const FLAG_KEYWORDS: Record<FlagName, string[]> = {
 // Keywords that must match as a whole word, not as a word start.
 // "chot" (injury) would otherwise match "chota / choti / chote" (small).
 const WHOLE_WORD = new Set(['chot']);
+
+// "small girl" phrases mean one child. Their "ladki" must not also count towards a woman
+// ("choti ladki akeli" is a girl on her own, not "ladki akeli" + child = family).
+const SMALL_GIRL = ['choti ladki', 'chhoti ladki'];
 
 // When several categories match, family > child > woman.
 // Exception: woman + child together (without a family keyword) means a family.
@@ -51,7 +55,12 @@ export function keywordFill(note: string): Partial<Report> {
     flags[name] = any(FLAG_KEYWORDS[name]);
   }
 
-  const matched = CATEGORY_PRECEDENCE.filter((c) => any(CATEGORY_KEYWORDS[c]));
+  // For the woman check only, blank out the small-girl phrases.
+  const womanText = SMALL_GIRL.reduce((t, p) => (' ' + t + ' ').split(' ' + p + ' ').join(' _ ').trim(), text);
+  const womanMatched = CATEGORY_KEYWORDS.woman.some((k) => hasKeyword(womanText, k));
+  const matched = CATEGORY_PRECEDENCE.filter((c) =>
+    c === 'woman' ? womanMatched : any(CATEGORY_KEYWORDS[c]),
+  );
   const category: CategoryKey | undefined =
     matched.includes('woman') && matched.includes('child') ? 'family' : matched[0];
   return category ? { category, flags } : { flags };

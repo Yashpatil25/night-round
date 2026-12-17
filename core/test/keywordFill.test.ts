@@ -67,7 +67,11 @@ const table: Row[] = [
   // false-positive guards
   ['chhota ladka', 'child', f()], // "chhota" must not set injured
   ['chota bachcha', 'child', f()], // "chota" (small) is not "chot" (injury)
-  ['choti ladki', undefined, f()], // "choti" (small) is not "chot" (injury)
+  ['choti ladki', 'child', f()], // small girl → child; "choti" is not "chot" (injury)
+  ['choti ladki akeli hai', 'child', f()], // a girl on her own, not woman + child = family
+  ['chhoti ladki akeli', 'child', f()],
+  ['aurat aur choti ladki', 'family', f()], // a woman with a small girl
+  ['choti ladki, pair mein chot', 'child', f({ injured: true })],
   ['chote log', undefined, f()],
   ['pair mein chot', undefined, f({ injured: true })], // "chot" as a whole word still counts
   ['chot, khoon nikal raha', undefined, f({ injured: true })],
