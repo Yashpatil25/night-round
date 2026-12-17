@@ -25,11 +25,13 @@ type TransactItems = NonNullable<ConstructorParameters<typeof TransactWriteComma
 const S = { '#s': 'status' };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** The night a moment belongs to (IST; times before noon belong to the previous evening). */
+/** The night a moment belongs to (IST; times before noon belong to the previous evening).
+ * Only for events with no spot (vanAvailable); every spot event takes the spot's own night,
+ * so a replayed or demo night never lands under the wall-clock date. */
 export const nightOf = (iso: string) => new Date(Date.parse(iso) + (5.5 - 12) * 3600e3).toISOString().slice(0, 10);
 
-function newEvent(t: string, kind: string, service: string, text: string, ids: { spotId?: string; vanId?: string }): Item {
-  return { id: crypto.randomUUID(), night: nightOf(t), t, kind, service, text, ...ids, synthetic: false, createdAt: t, updatedAt: t, __typename: 'Event' };
+function newEvent(night: string, t: string, kind: string, service: string, text: string, ids: { spotId?: string; vanId?: string }): Item {
+  return { id: crypto.randomUUID(), night, t, kind, service, text, ...ids, synthetic: false, createdAt: t, updatedAt: t, __typename: 'Event' };
 }
 
 /**
@@ -74,8 +76,10 @@ async function changed(event: Item, ids: { spotId?: string; vanId?: string; shel
 
 // shortcut: any signed-in `van` user may act for any van; map Cognito users to van ids before production.
 export async function acceptOffer(spotId: string, vanId: string, byPhone: boolean): Promise<Change> {
+  const spot = await get(T.spot, spotId);
+  if (!spot) return fail('ALREADY_TAKEN'); // same answer the condition would give
   const t = new Date().toISOString();
-  const event = newEvent(t, 'accepted', 'DynamoDB conditional write',
+  const event = newEvent(spot.night as string, t, 'accepted', 'DynamoDB conditional write',
     byPhone ? `Van ${vanId} accepted by phone (marked by the operator). Only one acceptance can win.`
             : `Van ${vanId} accepted. Only one acceptance can win.`,
     { spotId, vanId });
@@ -107,7 +111,7 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
 
 export async function vanAvailable(vanId: string): Promise<Change> {
   const t = new Date().toISOString();
-  const event = newEvent(t, 'van_available', 'DynamoDB conditional write', `Van ${vanId}: crew tapped "I'm available". It can get new jobs again.`, { vanId });
+  const event = newEvent(nightOf(t), t, 'van_available', 'DynamoDB conditional write', `Van ${vanId}: crew tapped "I'm available". It can get new jobs again.`, { vanId });
   const r = await transact([
     {
       Update: {
@@ -154,7 +158,7 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
 
     const t = new Date().toISOString();
     const vanId = spot.vanId as string | undefined;
-    const event = newEvent(t, `outcome_${outcome}`, 'DynamoDB conditional write',
+    const event = newEvent(spot.night as string, t, `outcome_${outcome}`, 'DynamoDB conditional write',
       `${spot.place}: ${statusLine(outcome, groups)} Bed counts updated with a conditional write.`, { spotId, vanId });
     const r = await transact([
       {

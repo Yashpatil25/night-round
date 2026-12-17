@@ -31,8 +31,10 @@ const get = async (model: string, id: string) =>
   (await db.send(new GetCommand({ TableName: tables![model], Key: { id }, ConsistentRead: true }))).Item!;
 
 const t0 = new Date().toISOString();
+// A replay night far from the wall clock: events must take the spot's night, not today's date.
+const NIGHT = '2026-01-06';
 const spot = (id: string, over: Record<string, unknown>) => ({
-  id, lat: 28.6507, lng: 77.2334, place: 'Jama Masjid gate 1 (test)', groups: [], status: 'open', alert: 'none',
+  id, night: NIGHT, lat: 28.6507, lng: 77.2334, place: 'Jama Masjid gate 1 (test)', groups: [], status: 'open', alert: 'none',
   reofferCount: 0, statusLine: 'Reported. Finding a van and a bed.', createdAt: t0, updatedAt: t0, lastReportAt: t0,
   version: 0, synthetic: true, risk: { total: 0, who: 0, cold: 0, wait: 0, extra: 0, injured: 0 }, ...over,
 });
@@ -94,6 +96,7 @@ test('a van the spot was NOT offered to (e.g. after reassignment) gets ALREADY_T
   assert.equal(winner.spot?.statusLine, `Van ${vB} is on the way.`);
   assert.equal(winner.van?.status, 'toSpot');
   assert.equal(winner.event?.service, 'DynamoDB conditional write');
+  assert.equal(winner.event?.night, NIGHT); // from the spot, not the wall clock
 });
 
 test('two check-ins competing for the last bed: exactly one succeeds, beds never overbook', { skip }, async () => {
@@ -124,6 +127,7 @@ test('outcome after pickup: holds convert to check-ins, van freed, second call i
 
   const [first, second] = await Promise.all([m.recordOutcome(s, 'inside'), m.recordOutcome(s, 'inside')]);
   assert.deepEqual([first, second].map((r) => r.code).sort(), ['ALREADY_DONE', 'OK']);
+  assert.equal((first.ok ? first : second).event?.night, NIGHT); // from the spot, not the wall clock
   const shelter = await get('Shelter', sh);
   assert.deepEqual([shelter.held, shelter.checkedIn], [0, 2]); // 1 unused hold released
   const spotAfter = await get('Spot', s);

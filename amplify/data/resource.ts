@@ -7,6 +7,7 @@ import { mutations } from '../functions/mutations/resource';
 // Fields shared by each model and its *Row custom type (a custom type can't reference a model,
 // and the onChange subscription payload must be a custom type).
 const spotFields = {
+  night: a.string().required(), // night key, e.g. "2026-01-06"; spot ids are night-scoped ("2026-01-06:spot-1")
   lat: a.float().required(),
   lng: a.float().required(),
   place: a.string().required(),
