@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Metrics, Shelter } from '../../../shared/types';
+import { cacheKey, checkEdits, FIXED_NIGHTS, SEEDS, shelterHash, type Simulator } from './contract';
+import { makeHandler, summarise, type Cache, type Cached } from './handler';
+import { stubSimulator } from './stub';
+
+const shelter = (id: string, over: Partial<Shelter> = {}): Shelter => ({
+  id, name: `Shelter ${id}`, lat: 28.66, lng: 77.23, capacity: 50, type: 'women', typeSource: 'name',
+  lastNightOccupied: 40, occupancyDate: '2026-01-05', held: 0, checkedIn: 0, coordSource: 'manual', version: 0, ...over,
+});
+
+function memoryCache() {
+  const store = new Map<string, Required<Cached> & { expiresAt?: number }>();
+  const cache: Cache = {
+    async get(keys, withTimeline) {
+      const m = new Map<string, Cached>();
+      for (const k of keys) {
+        const v = store.get(k);
+        if (v) m.set(k, withTimeline ? v : { engine: v.engine, computedAt: v.computedAt, metrics: v.metrics });
+      }
+      return m;
+    },
+    async put(key, value, expiresAt) {
+      store.set(key, structuredClone({ ...value, expiresAt }));
+    },
+  };
+  return { cache, store };
+}
+
+function setup(engine: Simulator = stubSimulator, shelters = [shelter('NS113')]) {
+  const { cache, store } = memoryCache();
+  let runs = 0;
+  const counted: Simulator = { version: engine.version, run: (i) => (runs++, engine.run(i)) };
+  const h = makeHandler({ cache, shelters: async () => shelters, engine: counted, now: () => new Date('2026-12-17T12:00:00Z') });
+  return { h, store, runs: () => runs };
+}
+
+test('the fixed set is 3 nights × 20 seeds, starting with the reference night', () => {
+  assert.equal(FIXED_NIGHTS.length, 3);
+  assert.equal(FIXED_NIGHTS[0], '2026-01-06');
+  assert.deepEqual(SEEDS, Array.from({ length: 20 }, (_, i) => i + 1));
+});
+
+test('rejects anything outside the fixed set', async () => {
+  const { h, runs } = setup();
+  const sim = (args: Record<string, unknown>) => h({ fieldName: 'simulateNight', arguments: args });
+  await assert.rejects(sim({ date: '2026-01-08', seed: 1, strategy: 'nr' }), /date must be one of/);
+  for (const seed of [0, 21, 1.5, '1', null]) await assert.rejects(sim({ date: '2026-01-06', seed, strategy: 'nr' }), /seed must be/);
+  await assert.rejects(sim({ date: '2026-01-06', seed: 1, strategy: 'random' }), /strategy must be/);
+  await assert.rejects(h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [1, 99] } }), /seed must be/);
+  await assert.rejects(h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: SEEDS.concat(1) } }), /seeds must list/);
+  await assert.rejects(h({ fieldName: 'dropTables' }), /unknown field/);
+  assert.equal(runs(), 0, 'nothing ran for invalid input');
+});
+
+test('edits are validated and size-capped', () => {
+  const ok = { kind: 'addReport', t: '2026-01-06T23:00:00+05:30', lat: 28.65, lng: 77.23, category: 'woman', count: 1 };
+  assert.deepEqual(checkEdits(undefined), []);
+  assert.deepEqual(checkEdits(JSON.stringify([ok])), [ok], 'AWSJSON may arrive as a string');
+  assert.deepEqual(checkEdits([{ ...ok, extra: 'dropped' }]), [ok], 'unknown fields are dropped');
+  assert.throws(() => checkEdits(Array(6).fill(ok)), /at most 5/);
+  assert.throws(() => checkEdits('x'.repeat(5000)), /too large/);
+  assert.throws(() => checkEdits('{nope'), /not valid JSON/);
+  assert.throws(() => checkEdits([{ ...ok, lat: 19.07 }]), /Delhi/);
+  assert.throws(() => checkEdits([{ ...ok, count: 50 }]), /count/);
+  assert.throws(() => checkEdits([{ ...ok, category: 'dog' }]), /category/);
+  assert.throws(() => checkEdits([{ kind: 'silenceVan', vanId: 'van B; drop', t: ok.t }]), /vanId/);
+  assert.throws(() => checkEdits([{ kind: 'teleport', t: ok.t }]), /kind/);
+});
+
+test('cache key: stable, and changes with engine, shelter data, inputs and edits (not live bed counts)', () => {
+  const s = [shelter('NS113'), shelter('NS099')];
+  const k = (eng = 'stub-1', sh = s, seed = 1, edits: any[] = []) => cacheKey(eng, shelterHash(sh), '2026-01-06', seed, 'nr', edits);
+  assert.equal(k(), k(undefined, [...s].reverse()), 'shelter order does not matter');
+  assert.equal(k(), k(undefined, [shelter('NS113', { held: 7, checkedIn: 3 }), shelter('NS099')]), 'live counts do not matter');
+  assert.notEqual(k(), k('core-1'));
+  assert.notEqual(k(), k(undefined, [shelter('NS113', { capacity: 60 }), shelter('NS099')]));
+  assert.notEqual(k(), k(undefined, s, 2));
+  assert.notEqual(k(), k(undefined, s, 1, [{ kind: 'silenceVan', vanId: 'van-B', t: '2026-01-06T23:25:00+05:30' }]));
+});
+
+test('stub: deterministic, valid, labelled, and all metrics 0', () => {
+  const input = { night: 'replay-2026-01-06-s7', date: '2026-01-06', seed: 7, strategy: 'nr' as const, shelters: [shelter('NS113')], edits: [] };
+  const a = stubSimulator.run(input), b = stubSimulator.run(input);
+  assert.deepEqual(a, b);
+  assert.equal(a.timeline.night, 'replay-2026-01-06-s7');
+  assert.ok(a.timeline.events.length > 0 && a.timeline.frames.length === a.timeline.events.length);
+  for (const e of a.timeline.events) {
+    assert.ok(e.text.startsWith('[stub]') && e.synthetic && e.night === a.timeline.night && !Number.isNaN(Date.parse(e.t)));
+  }
+  const times = a.timeline.frames.map((f) => Date.parse(f.t));
+  assert.deepEqual(times, [...times].sort((x, y) => x - y), 'frames in time order');
+  for (const f of a.timeline.frames) for (const s of f.spots) assert.ok(s.id.startsWith(`${s.night}:`) && s.synthetic);
+  assert.ok(Object.values(a.metrics).every((v) => v === 0));
+  assert.equal(stubSimulator.run({ ...input, shelters: [] }).timeline.frames.at(-1)!.spots[0].status, 'empty', 'no shelters → no invented "inside"');
+});
+
+test('simulateNight: first call computes and caches, repeat calls are served from the cache', async () => {
+  const { h, store, runs } = setup();
+  const args = { date: '2026-01-06', seed: 3, strategy: 'nr' };
+  const first: any = await h({ fieldName: 'simulateNight', arguments: args });
+  const second: any = await h({ fieldName: 'simulateNight', arguments: args });
+  assert.equal(runs(), 1);
+  assert.equal(first.cached, false);
+  assert.equal(second.cached, true);
+  assert.deepEqual({ ...second, cached: false }, first);
+  assert.equal(first.night, 'replay-2026-01-06-s3');
+  assert.equal(first.engine, 'stub-1');
+  assert.equal([...store.values()][0].expiresAt, undefined, 'fixed-set results never expire');
+});
+
+test('simulateNight with edits: computed once, cached with a 1-day expiry', async () => {
+  const { h, store, runs } = setup();
+  const edits = JSON.stringify([{ kind: 'silenceVan', vanId: 'van-B', t: '2026-01-06T23:25:00+05:30' }]);
+  await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr', edits } });
+  await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr', edits } });
+  assert.equal(runs(), 1);
+  assert.equal([...store.values()][0].expiresAt, Date.parse('2026-12-18T12:00:00Z') / 1000);
+});
+
+test('compareNights: all 20 seeds × both strategies, mean and range, served from the cache', async () => {
+  // A fake engine with seed-dependent numbers, to check the summary maths.
+  const fake: Simulator = {
+    version: 'fake-1',
+    run: ({ seed, strategy, night }) => ({
+      timeline: { night, events: [], frames: [] },
+      metrics: { ...stubSimulator.run({ night, date: '2026-01-06', seed, strategy, shelters: [], edits: [] }).metrics,
+        highRiskInsideBy1am: strategy === 'nr' ? seed : 1, turnedAway: strategy === 'nr' ? 0 : seed % 3 },
+    }),
+  };
+  const { h, runs } = setup(fake);
+  const r: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06' } });
+  assert.equal(r.rows.length, 20);
+  assert.equal(runs(), 40);
+  const inside = r.summary.find((s: any) => s.metric === 'highRiskInsideBy1am');
+  assert.deepEqual(inside, { metric: 'highRiskInsideBy1am', nrMean: 10.5, nrMin: 1, nrMax: 20, baseMean: 1, baseMin: 1, baseMax: 1 });
+  assert.equal(r.computed, undefined, 'internal counter not exposed');
+  await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [5, 1, 5] } });
+  assert.equal(runs(), 40, 'second compare is all cache hits');
+  const again: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [5, 1, 5] } });
+  assert.deepEqual(again.rows.map((x: any) => x.seed), [1, 5], 'seeds deduplicated and sorted');
+});
+
+test('precompute (direct invoke only) fills the whole fixed set once', async () => {
+  const { h, runs } = setup();
+  const first: any = await h({ precompute: true });
+  assert.deepEqual(first.nights.map((n: any) => n.computed), [40, 40, 40]);
+  const second: any = await h({ precompute: true, date: '2026-01-05' });
+  assert.deepEqual(second.nights, [{ date: '2026-01-05', computed: 0 }]);
+  assert.equal(runs(), 120);
+});
+
+test('summarise: no rounding', () => {
+  const m = (x: number): Metrics => ({ highRiskInsideBy1am: x, highRiskReportedBy1am: 0, turnedAway: 0, avgWaitHighRiskMin: x / 3,
+    wastedTrips: 0, stillOutside4am: 0, underCountsFixed: 0, wrongMerges: 0, escalations: 0 });
+  const s = summarise([{ seed: 1, nr: m(1), base: m(0) }, { seed: 2, nr: m(2), base: m(0) }]);
+  assert.equal(s.find((x) => x.metric === 'avgWaitHighRiskMin')!.nrMean, (1 / 3 + 2 / 3) / 2);
+});
