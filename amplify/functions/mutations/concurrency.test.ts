@@ -1,4 +1,5 @@
 // Concurrency tests against the REAL DynamoDB tables of a deployed sandbox (CLAUDE.md §9, B).
+// Sandbox only: refuses unless every table is tagged amplify:deployment-type=sandbox.
 // Opt-in: INTEGRATION=1 npx tsx --test amplify/functions/mutations/concurrency.test.ts
 // Needs amplify_outputs.json from `npx ampx sandbox` (or SPOT_TABLE/VAN_TABLE/SHELTER_TABLE/EVENT_TABLE)
 // and AWS credentials for that account.
@@ -6,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DescribeTableCommand, DynamoDBClient, ListTagsOfResourceCommand } from '@aws-sdk/client-dynamodb';
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 
 const outputs = existsSync('amplify_outputs.json') ? JSON.parse(readFileSync('amplify_outputs.json', 'utf8')) : {};
@@ -16,7 +17,8 @@ const fromEnv = process.env.SPOT_TABLE
 const tables: Record<string, string> | undefined = outputs.custom?.tables ?? fromEnv;
 const skip = process.env.INTEGRATION !== '1' || !tables ? 'set INTEGRATION=1 and deploy a sandbox first' : false;
 
-const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
+const raw = new DynamoDBClient({});
+const db = DynamoDBDocumentClient.from(raw, { marshallOptions: { removeUndefinedValues: true } });
 const run = `TEST-${Date.now()}`;
 const seeded: [string, string][] = [];
 let m: typeof import('./handler');
@@ -40,6 +42,15 @@ const van = (id: string, over: Record<string, unknown>) => ({
 
 before(async () => {
   if (skip) return;
+  // CLAUDE.md §7 B: integration tests run ONLY against a sandbox (yashdev), never production.
+  // Production is a branch deploy, so its tables are not tagged amplify:deployment-type=sandbox.
+  for (const name of Object.values(tables!)) {
+    const arn = (await raw.send(new DescribeTableCommand({ TableName: name }))).Table!.TableArn!;
+    const tags = (await raw.send(new ListTagsOfResourceCommand({ ResourceArn: arn }))).Tags ?? [];
+    if (!tags.some((t) => t.Key === 'amplify:deployment-type' && t.Value === 'sandbox')) {
+      throw new Error(`Refusing to run: ${name} is not a sandbox table (production?).`);
+    }
+  }
   for (const [k, v] of Object.entries(tables!)) process.env[`${k.toUpperCase()}_TABLE`] = v;
   m = await import('./handler');
 });
