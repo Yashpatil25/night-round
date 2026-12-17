@@ -1,0 +1,4 @@
+amplify_outputs.json
+.amplify/
+node_modules/
+.env*

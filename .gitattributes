@@ -1,0 +1,2 @@
+# Keep the R4 hook LF on every clone (a CRLF shebang breaks it on Windows teammates with core.autocrlf=true)
+.githooks/* text eol=lf
