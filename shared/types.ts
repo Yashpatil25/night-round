@@ -24,3 +24,8 @@ export type Metrics = { highRiskInsideBy1am: number; highRiskReportedBy1am: numb
   avgWaitHighRiskMin: number; wastedTrips: number; stillOutside4am: number; underCountsFixed: number;
   wrongMerges: number; escalations: number };
 export interface TravelTimes { minutes(from: [number, number], to: [number, number][]): Promise<number[]> }
+// Desk event log (one row per thing that happened). `service` names the AWS service that did it,
+// for the "How this runs on AWS" panel (R8), e.g. "Step Functions", "DynamoDB conditional write", "Polly".
+// Note: shadows the DOM `Event` type in files that import it; alias it if needed (`import type { Event as DeskEvent }`).
+export type Event = { id: string; night: string /* e.g. "2026-01-06" */; t: string; kind: string; service: string;
+  text: string; spotId?: string; vanId?: string; shelterId?: string; synthetic: boolean };
