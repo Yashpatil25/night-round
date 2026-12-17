@@ -1,9 +1,9 @@
-// onChange subscription resolver (NONE data source): pass every mutation result through.
-// /desk and /van ignore results with ok = false.
+// onChange subscription resolver (NONE data source). It runs once when a client subscribes;
+// AppSync then pushes each mutation's result. /desk and /van ignore results with ok = false.
 export function request() {
   return {};
 }
 
-export function response(ctx) {
-  return ctx.result;
+export function response() {
+  return null;
 }

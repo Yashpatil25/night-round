@@ -143,6 +143,7 @@ const schema = a.schema({
   // ---- Mutations (shared/api.md). One Lambda; every write is a conditional DynamoDB transaction.
   // Each returns the rows it wrote; onChange pushes them live to /desk and /van.
   // Server-side writes (Step Functions) must also go through AppSync mutations so they reach onChange.
+  // Nullable on purpose: onChange inherits this type and is null when a client first subscribes.
   // code: OK | ALREADY_TAKEN | NOT_BLOCKED | NOT_FOUND | ALREADY_DONE | NO_BED | CONFLICT
   Change: a.customType({
     ok: a.boolean().required(),
@@ -157,25 +158,25 @@ const schema = a.schema({
     .mutation()
     // taskToken: optional and ignored. The Step Functions token is kept server-side, so the van never needs it.
     .arguments({ spotId: a.id().required(), vanId: a.id().required(), taskToken: a.string() })
-    .returns(a.ref('Change').required())
+    .returns(a.ref('Change'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.groups(['van'])]),
   operatorAcceptByPhone: a
     .mutation()
     .arguments({ spotId: a.id().required(), vanId: a.id().required() })
-    .returns(a.ref('Change').required())
+    .returns(a.ref('Change'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.groups(['desk'])]),
   vanAvailable: a
     .mutation()
     .arguments({ vanId: a.id().required() })
-    .returns(a.ref('Change').required())
+    .returns(a.ref('Change'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.groups(['van', 'desk'])]),
   recordOutcome: a
     .mutation()
     .arguments({ spotId: a.id().required(), outcome: a.ref('Outcome').required() })
-    .returns(a.ref('Change').required())
+    .returns(a.ref('Change'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.groups(['van', 'desk'])]),
 

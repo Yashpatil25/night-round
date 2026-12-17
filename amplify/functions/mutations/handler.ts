@@ -1,6 +1,5 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-import type { AppSyncResolverEvent } from 'aws-lambda';
 import { planOutcome, type HoldGroup, type ShelterBeds } from './beds';
 
 // Every write is a DynamoDB transaction with conditions, so concurrent callers can't break the rules:
@@ -200,14 +199,16 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
 }
 
 type Args = { spotId?: string; vanId?: string; outcome?: Outcome };
+// Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName).
+type AmplifyEvent = { fieldName: string; arguments: Args };
 
-export const handler = async (event: AppSyncResolverEvent<Args>): Promise<Change> => {
+export const handler = async (event: AmplifyEvent): Promise<Change> => {
   const a = event.arguments;
-  switch (event.info.fieldName) {
+  switch (event.fieldName) {
     case 'acceptOffer': return acceptOffer(a.spotId!, a.vanId!, false);
     case 'operatorAcceptByPhone': return acceptOffer(a.spotId!, a.vanId!, true);
     case 'vanAvailable': return vanAvailable(a.vanId!);
     case 'recordOutcome': return recordOutcome(a.spotId!, a.outcome!);
-    default: throw new Error(`Unknown field ${event.info.fieldName}`);
+    default: throw new Error(`Unknown field ${event.fieldName}`);
   }
 };
