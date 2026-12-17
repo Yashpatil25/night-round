@@ -400,7 +400,7 @@ export interface TravelTimes { minutes(from: [number, number], to: [number, numb
 ```
 
 ### 6.3 Core functions (`/core`, owned by A, pure and deterministic, no I/O)
-`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId) → state` · `+ `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → {released, extraBooked}` · `simulate(night, 'nr'|'base') → Metrics` · `generateNight(seed, config) → Report[]`
+`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId) → state` · `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → {released, extraBooked}` · `simulate(night, 'nr'|'base') → Metrics` · `generateNight(seed, config) → Report[]`
 
 ### 6.4 API (Amplify Data / AppSync; owned by B, documented in `shared/api.md`)
 - **Mutations:**
