@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { schema } from '../../data/resource';
-import { badCounts, nobodyOnBoard, pickupPlan, splitPlan } from './handler';
+import { badCounts, nobodyOnBoard, pickupPlan, pickupWrites, splitPlan } from './handler';
 
 // Jama Masjid area; F = family shelter, W = women's, M1/M2 = men's. Free beds = capacity − lastNightOccupied − held − checkedIn.
 const shelter = (id: string, type: string, free: number, held: number, lat = 28.6507, lng = 77.2334) =>
@@ -91,4 +91,47 @@ test('outcome inside with nobody on board (NOBODY_ON_BOARD): the only group foun
   assert.equal(nobodyOnBoard([group('family', 3, 'F')]), false, 'assigned, all beds held: rides');
   assert.equal(nobodyOnBoard([{ ...group('woman', 0), heldBeds: 0 }, group('man', 2)]), true, 'one group found empty, the other has no bed');
   assert.equal(nobodyOnBoard([{ ...group('woman', 0), heldBeds: 0 }, group('man', 1, 'M1')]), false);
+});
+
+function assertBalanced(u: { ConditionExpression: string; UpdateExpression: string; ExpressionAttributeNames?: object; ExpressionAttributeValues: object }, why: string) {
+  const text = `${u.ConditionExpression} ${u.UpdateExpression}`;
+  const used = (re: RegExp) => new Set(text.match(re) ?? []);
+  assert.deepEqual(new Set(Object.keys(u.ExpressionAttributeNames ?? {})), used(/#\w+/g), `${why}: names`);
+  assert.deepEqual(new Set(Object.keys(u.ExpressionAttributeValues)), used(/:\w+/g), `${why}: values`);
+}
+const t0 = '2026-01-06T18:30:00.000Z';
+
+test('pickup, nobody rides: the van is free, the spot is open again (red_no_bed) with the people still there, and the desk gets a notice', () => {
+  const s = spot([group('woman', 1, 'W'), group('family', 3, 'F')]);
+  const plan = pickupPlan(s, [shelter('W', 'women', 0, 1), shelter('F', 'family', 0, 3)], [0, 4]);
+  assert.equal(plan.riding, 0);
+  const w = pickupWrites(s, 'van-A', plan, t0);
+  assert.equal(w.reopen, true);
+  const sv = w.spotUpdate.ExpressionAttributeValues as Record<string, unknown>;
+  assert.equal(sv[':open'], 'open');
+  assert.equal(sv[':nobed'], 'red_no_bed');
+  assert.deepEqual((sv[':groups'] as { category: string; count: number }[]).map((g) => [g.category, g.count]), [['family', 4]], 'the empty group is dropped');
+  assert.match(w.spotUpdate.UpdateExpression, /REMOVE vanId, offeredAt, taskToken/, 'no van; the lifecycle parks a new token');
+  assert.match(w.spotUpdate.ConditionExpression, /#s = :assigned AND vanId = :van/);
+  assert.equal((w.vanUpdate.ExpressionAttributeValues as Record<string, unknown>)[':idle'], 'idle');
+  assert.match(w.vanUpdate.UpdateExpression, /onboard = :zero.*REMOVE spotId/, 'free for new offers');
+  assert.deepEqual(w.events.map((e) => e.kind), ['pickup', 'notice']);
+  assert.equal(w.shown.text, 'No bed for group at Jama Masjid gate 1 — needs a manual call');
+  assert.equal(w.shown.kind, 'notice');
+  assertBalanced(w.spotUpdate, 'reopen spot');
+  assertBalanced(w.vanUpdate, 'free van');
+});
+
+test('pickup, someone rides: picked, the van drives to the shelter with them, no notice', () => {
+  const s = spot([group('woman', 1, 'W'), group('family', 3, 'F')]);
+  const plan = pickupPlan(s, [shelter('W', 'women', 0, 1), shelter('F', 'family', 0, 3)], [1, 4]);
+  assert.equal(plan.riding, 1);
+  const w = pickupWrites(s, 'van-A', plan, t0);
+  assert.equal(w.reopen, false);
+  assert.equal((w.spotUpdate.ExpressionAttributeValues as Record<string, unknown>)[':picked'], 'picked');
+  assert.deepEqual([(w.vanUpdate.ExpressionAttributeValues as Record<string, unknown>)[':toShelter'], (w.vanUpdate.ExpressionAttributeValues as Record<string, unknown>)[':n']], ['toShelter', 1]);
+  assert.deepEqual(w.events.map((e) => e.kind), ['pickup']);
+  assert.equal(w.shown.kind, 'pickup');
+  assertBalanced(w.spotUpdate, 'picked spot');
+  assertBalanced(w.vanUpdate, 'van to shelter');
 });

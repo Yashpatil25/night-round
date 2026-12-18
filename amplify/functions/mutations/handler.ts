@@ -4,7 +4,7 @@ import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, Scan
 import { SendTaskSuccessCommand, SFNClient } from '@aws-sdk/client-sfn';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { crewCount } from '../../../core/src/holds';
-import { addReport, splitGroup as coreSplitGroup, type MergeResult } from '../../../core/src/merge';
+import { addReport, FIRST_STATUS_LINE, splitGroup as coreSplitGroup, type MergeResult } from '../../../core/src/merge';
 import type { NightState } from '../../../core/src/state';
 import type { Category, Report, Shelter, Spot } from '../../../shared/types';
 import { isDemo } from '../demo';
@@ -287,6 +287,36 @@ export function pickupPlan(spot: Item, shelters: Item[], counts: number[]) {
   return { groups, alert: after.alert as string, held, riding, text };
 }
 
+/**
+ * The spot, van and event writes for a pickup, pure. Someone rides: the spot is picked and the van drives to the shelter.
+ * Nobody rides (no group got all its beds): the case reopens instead. The spot goes back to open with red_no_bed and only
+ * the groups with people (the lifecycle queues it again, so the dispatcher offers it when a bed frees up), the van is free
+ * for new offers, and the desk gets a notice to call round by hand.
+ */
+export function pickupWrites(spot: Item, vanId: string, p: Pick<ReturnType<typeof pickupPlan>, 'groups' | 'alert' | 'riding' | 'text'>, t: string) {
+  const night = spot.night as string;
+  const spotId = spot.id as string;
+  const reopen = p.riding === 0;
+  const pickup = newEvent(night, t, 'pickup', 'DynamoDB conditional write', p.text, { spotId, vanId });
+  const notice = reopen ? newEvent(night, t, 'notice', 'DynamoDB conditional write', `No bed for group at ${spot.place} — needs a manual call`, { spotId, vanId }) : undefined;
+  const was = { ':v': spot.version, ':assigned': 'assigned', ':van': vanId, ':one': 1, ':t': t };
+  const spotUpdate = { TableName: T.spot, Key: { id: spotId }, ConditionExpression: 'version = :v AND #s = :assigned AND vanId = :van', ExpressionAttributeNames: S,
+    ...(reopen
+      ? { UpdateExpression: 'SET #s = :open, groups = :groups, alert = :nobed, statusLine = :line, version = version + :one, updatedAt = :t REMOVE vanId, offeredAt, taskToken',
+          ExpressionAttributeValues: { ...was, ':open': 'open', ':groups': p.groups.filter((g) => g.count > 0), ':nobed': 'red_no_bed', ':line': FIRST_STATUS_LINE } }
+      : { UpdateExpression: 'SET #s = :picked, groups = :groups, alert = :alert, statusLine = :line, pickedAt = :t, version = version + :one, updatedAt = :t',
+          ExpressionAttributeValues: { ...was, ':picked': 'picked', ':groups': p.groups, ':alert': p.alert, ':line': 'Picked up.' } }) };
+  const vanUpdate = { TableName: T.van, Key: { id: vanId }, ConditionExpression: 'spotId = :spot', ExpressionAttributeNames: S,
+    ...(reopen
+      ? { UpdateExpression: 'SET #s = :idle, onboard = :zero, version = version + :one, updatedAt = :t REMOVE spotId',
+          ExpressionAttributeValues: { ':spot': spotId, ':idle': 'idle', ':zero': 0, ':one': 1, ':t': t } }
+      : { UpdateExpression: 'SET #s = :toShelter, onboard = :n, version = version + :one, updatedAt = :t',
+          ExpressionAttributeValues: { ':spot': spotId, ':toShelter': 'toShelter', ':n': p.riding, ':one': 1, ':t': t } }) };
+  // shortcut: a Change carries one event, so a reopen returns the notice (the operator must act) and the pickup row reaches
+  // the desk on its next listEvents; push both if the desk needs the counts live.
+  return { reopen, spotUpdate, vanUpdate, events: notice ? [pickup, notice] : [pickup], shown: notice ?? pickup };
+}
+
 // shortcut: any signed-in `van` user may act for any van (as acceptOffer); map Cognito users to van ids before production.
 export async function recordPickup(spotId: string, vanId: string, counts: unknown, attempts = 5): Promise<Change> {
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -300,21 +330,19 @@ export async function recordPickup(spotId: string, vanId: string, counts: unknow
     if (p.held === 'NO_BED') return fail('NO_BED');
     const versions = new Map(shelters.map((s) => [s.id as string, s.version as number]));
     const t = await clockNow(spot.night as string);
-    const event = newEvent(spot.night as string, t, 'pickup', 'DynamoDB conditional write', p.text, { spotId, vanId });
+    const w = pickupWrites(spot, vanId, p, t);
     const r = await transact([
-      { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: 'version = :v AND #s = :assigned AND vanId = :van',
-        UpdateExpression: 'SET #s = :picked, groups = :groups, alert = :alert, statusLine = :line, pickedAt = :t, version = version + :one, updatedAt = :t',
-        ExpressionAttributeNames: S, ExpressionAttributeValues: { ':v': spot.version, ':assigned': 'assigned', ':van': vanId, ':picked': 'picked',
-          ':groups': p.groups, ':alert': p.alert, ':line': 'Picked up.', ':one': 1, ':t': t } } },
+      { Update: w.spotUpdate },
       ...p.held.map((s) => ({ Update: { TableName: T.shelter, Key: { id: s.id }, ConditionExpression: 'version = :v',
         UpdateExpression: 'SET held = :held, version = version + :one, updatedAt = :t',
         ExpressionAttributeValues: { ':v': versions.get(s.id)!, ':held': s.held, ':one': 1, ':t': t } } })),
-      { Update: { TableName: T.van, Key: { id: vanId }, ConditionExpression: 'spotId = :spot',
-        UpdateExpression: 'SET #s = :toShelter, onboard = :n, version = version + :one, updatedAt = :t', ExpressionAttributeNames: S,
-        ExpressionAttributeValues: { ':spot': spotId, ':toShelter': 'toShelter', ':n': p.riding, ':one': 1, ':t': t } } },
-      { Put: { TableName: T.event, Item: event } },
+      { Update: w.vanUpdate },
+      ...w.events.map((Item) => ({ Put: { TableName: T.event, Item } })),
     ]);
-    if (r === 'ok') return changed(event, { spotId, vanId, shelterIds: p.held.map((s) => s.id) }); // the case waits for recordOutcome
+    if (r === 'ok') {
+      if (w.reopen) await resume(spot.taskToken, 'REOPENED'); // the lifecycle queues the case again (else it waits for recordOutcome)
+      return changed(w.shown, { spotId, vanId, shelterIds: p.held.map((s) => s.id) });
+    }
   }
   return fail('CONFLICT');
 }
