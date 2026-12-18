@@ -204,7 +204,7 @@ export const schema = a.schema({
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.group('step-functions-only')]),
 
-  // A notice on the desk's event log from the dispatcher Lambda (e.g. "Temperature unavailable: cold score off"). IAM only.
+  // A notice on the desk's event log from the dispatcher Lambda (e.g. "Temperature unavailable: assuming 5°C"). IAM only.
   deskNotice: a
     .mutation()
     .arguments({ night: a.string().required(), text: a.string().required() })

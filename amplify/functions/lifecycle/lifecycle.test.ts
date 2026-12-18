@@ -2,14 +2,15 @@
 // a real Step Functions execution at timeScale 1/60, driven by the real dispatcher (~16 state transitions of the 4,000 free a month).
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { DescribeTableCommand, DynamoDBClient, ListTagsOfResourceCommand } from '@aws-sdk/client-dynamodb';
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { DescribeExecutionCommand, ListExecutionsCommand, SFNClient } from '@aws-sdk/client-sfn';
 import { Stack } from 'aws-cdk-lib';
 import { Function as LambdaFn } from 'aws-cdk-lib/aws-lambda';
 import { StateGraph } from 'aws-cdk-lib/aws-stepfunctions';
 import { schema } from '../../data/resource';
+import { sweep } from '../integration-sweep';
 import { caseLifecycleChain } from './machine';
 import { CHANGE, plan } from './handler';
 
@@ -139,22 +140,24 @@ const raw = new DynamoDBClient({});
 const db = DynamoDBDocumentClient.from(raw, { marshallOptions: { removeUndefinedValues: true } });
 const sfn = new SFNClient({});
 const run = `SF-${Date.now()}`;
-const seeded: [string, string][] = [];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-after(async () => {
-  if (skip) return;
-  for (const [model, id] of seeded) await db.send(new DeleteCommand({ TableName: tables![model], Key: { id } }));
-  const ev = await db.send(new ScanCommand({ TableName: tables!.Event, FilterExpression: 'begins_with(spotId, :p) OR begins_with(vanId, :p) OR begins_with(night, :p)', ExpressionAttributeValues: { ':p': run } }));
-  for (const e of ev.Items ?? []) await db.send(new DeleteCommand({ TableName: tables!.Event, Key: { id: e.id } }));
-});
-
 test('live on yashdev: dispatcher offers + holds the bed → amber → reassign → red (no van) → van frees → offered → accept → outcome', { skip, timeout: 150_000 }, async () => {
-  for (const name of [tables!.Spot, tables!.Van]) { // CLAUDE.md §7 B: sandbox only, never production
+  for (const name of Object.values(tables!)) { // CLAUDE.md §7 B: sandbox only, never production
     const arn = (await raw.send(new DescribeTableCommand({ TableName: name }))).Table!.TableArn!;
     const tags = (await raw.send(new ListTagsOfResourceCommand({ ResourceArn: arn }))).Tags ?? [];
     assert.ok(tags.some((t) => t.Key === 'amplify:deployment-type' && t.Value === 'sandbox'), `${name} is not a sandbox table`);
   }
+  const stale = await sweep(db, tables!, 'SF-'); // rows a killed earlier run left behind
+  if (stale) console.warn(`removed ${stale} rows left by an earlier ladder run`);
+  try {
+    await ladder();
+  } finally {
+    await sweep(db, tables!, run); // pass or fail: the test shelter must never stay (it shows on /replay and changes the cache key)
+  }
+});
+
+async function ladder() {
   for (const [k, v] of Object.entries(tables!)) process.env[`${k.toUpperCase()}_TABLE`] = v;
   const m = await import('../mutations/handler');
   // Its own night, far (~15 km) from the real shelters: the dispatcher acts on every open spot and idle van, so the
@@ -165,7 +168,6 @@ test('live on yashdev: dispatcher offers + holds the bed → amber → reassign 
   assert.equal(others.Count, 0, 'another idle van in the sandbox would take this test\'s case');
   const put = async (model: string, item: Record<string, unknown>) => {
     await db.send(new PutCommand({ TableName: tables![model], Item: item }));
-    seeded.push([model, item.id as string]);
   };
   await put('Shelter', { id: shelterId, name: 'Ladder test shelter (synthetic)', ...at, capacity: 10, type: 'women', typeSource: 'name',
     lastNightOccupied: 0, occupancyDate: '2026-01-05', held: 0, checkedIn: 0, coordSource: 'manual', version: 0, createdAt: t0, updatedAt: t0 });
@@ -221,4 +223,4 @@ test('live on yashdev: dispatcher offers + holds the bed → amber → reassign 
     'outcome_not_found:DynamoDB conditional write',
   ]);
   assert.ok((ev.Items ?? []).every((e) => e.night === run), 'events take the spot\'s night');
-});
+}

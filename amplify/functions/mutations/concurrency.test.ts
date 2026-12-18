@@ -7,8 +7,9 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
+import { sweep } from '../integration-sweep';
 import { DescribeTableCommand, DynamoDBClient, ListTagsOfResourceCommand } from '@aws-sdk/client-dynamodb';
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 
 const outputs = existsSync('amplify_outputs.json') ? JSON.parse(readFileSync('amplify_outputs.json', 'utf8')) : {};
 const fromEnv = process.env.SPOT_TABLE
@@ -20,12 +21,10 @@ const skip = process.env.INTEGRATION !== '1' || !tables ? 'set INTEGRATION=1 and
 const raw = new DynamoDBClient({});
 const db = DynamoDBDocumentClient.from(raw, { marshallOptions: { removeUndefinedValues: true } });
 const run = `TEST-${Date.now()}`;
-const seeded: [string, string][] = [];
 let m: typeof import('./handler');
 
 async function seed(model: string, item: Record<string, unknown>) {
   await db.send(new PutCommand({ TableName: tables![model], Item: item }));
-  seeded.push([model, item.id as string]);
 }
 const get = async (model: string, id: string) =>
   (await db.send(new GetCommand({ TableName: tables![model], Key: { id }, ConsistentRead: true }))).Item!;
@@ -53,19 +52,16 @@ before(async () => {
       throw new Error(`Refusing to run: ${name} is not a sandbox table (production?).`);
     }
   }
+  const stale = await sweep(db, tables!, 'TEST-'); // rows a killed earlier run left behind
+  if (stale) console.warn(`removed ${stale} rows left by an earlier run`);
   for (const [k, v] of Object.entries(tables!)) process.env[`${k.toUpperCase()}_TABLE`] = v;
   m = await import('./handler');
 });
 
+// Runs whether the tests pass or fail (node:test runs after() hooks either way); a killed run is swept by the next before().
 after(async () => {
   if (skip) return;
-  for (const [model, id] of seeded) await db.send(new DeleteCommand({ TableName: tables![model], Key: { id } }));
-  const events = await db.send(new ScanCommand({
-    TableName: tables!.Event,
-    FilterExpression: 'begins_with(spotId, :p) OR begins_with(vanId, :p) OR begins_with(night, :p)',
-    ExpressionAttributeValues: { ':p': run },
-  }));
-  for (const e of events.Items ?? []) await db.send(new DeleteCommand({ TableName: tables!.Event, Key: { id: e.id } }));
+  await sweep(db, tables!, run);
 });
 
 test('10 simultaneous acceptOffer calls: exactly one wins, the rest get ALREADY_TAKEN', { skip }, async () => {
