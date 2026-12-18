@@ -7,7 +7,18 @@ import type { Report, Shelter, Spot, Van } from '../../shared/types';
  * or "replay-2026-01-06-s7" for a replay run. Spot ids are prefixed with it, so ids stay unique
  * across nights and replays in DynamoDB, and stay deterministic for the same night + input.
  */
-export type NightState = { night: string; reports: Report[]; spots: Spot[]; shelters: Shelter[]; vans: Van[] };
+export type NightState = {
+  night: string;
+  reports: Report[];
+  spots: Spot[];
+  shelters: Shelter[];
+  vans: Van[];
+  /** Refusals per spot id (CLAUDE.md §4.5). Internal to /core, so shared/types.ts doesn't change. */
+  refusals: Record<string, Refusal>;
+};
+
+/** `recheckAt` is set after a first refusal and cleared once the re-check has reopened the spot. */
+export type Refusal = { count: number; recheckAt?: string };
 
 /** Seats per van (CLAUDE.md §4.3). */
 export const VAN_SEATS = 6;
@@ -26,7 +37,7 @@ export function emptyState(night: string, shelters: readonly Shelter[] = [], van
     if (vanIds.has(v.id)) throw new Error(`emptyState: van ${v.id} is listed twice`);
     vanIds.add(v.id);
   }
-  return { night, reports: [], spots: [], shelters: [...shelters], vans: [...vans] };
+  return { night, reports: [], spots: [], shelters: [...shelters], vans: [...vans], refusals: {} };
 }
 
 const VAN_STATUSES = new Set(['idle', 'offered', 'toSpot', 'toShelter', 'blocked']);

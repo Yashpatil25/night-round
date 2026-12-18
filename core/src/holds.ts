@@ -153,3 +153,20 @@ export function crewCount(
   const updated = { ...withBedAlert(spot, groups), version: spot.version + 1 };
   return { state: commit(state, updated, shelters), released, extraBooked, alerted };
 }
+
+/**
+ * Release every bed the spot holds (a refusal, §4.5). Each group keeps its `holdShelterId` with
+ * `heldBeds: 0`, so a re-check tries the same shelter first (matching B's recordOutcome).
+ * Returns the same state when nothing was held.
+ */
+export function releaseHolds(state: NightState, spotId: string): NightState {
+  const spot = findSpot(state, spotId, 'releaseHolds');
+  if (!spot.groups.some((g) => g.heldBeds > 0)) return state;
+  const shelters: Shelters = new Map(state.shelters.map((s) => [s.id, s]));
+  const groups = spot.groups.map((g) => {
+    if (g.heldBeds === 0) return g;
+    addHeld(shelters, g.holdShelterId!, -g.heldBeds);
+    return { ...g, heldBeds: 0 };
+  });
+  return commit(state, { ...spot, groups, version: spot.version + 1 }, shelters);
+}

@@ -71,7 +71,10 @@ export function shelterStops(state: NightState, spot: Spot): string[] {
   return order;
 }
 
-/** Make the offer: spot and van both become `offered` (a real change, so both versions go up). */
+/**
+ * Make the offer: spot and van both become `offered` (a real change, so both versions go up).
+ * A new offer restarts the escalation clock, so any amber or red_no_van alert is cleared.
+ */
 function offer(state: NightState, spot: Spot, van: Van, eta: number, now: string, stops: string[]): DispatchResult {
   const need = headCount(spot);
   const seats = Math.min(need, freeSeats(van));
@@ -79,7 +82,7 @@ function offer(state: NightState, spot: Spot, van: Van, eta: number, now: string
   const next: NightState = {
     ...state,
     spots: state.spots.map((s) =>
-      s.id === spot.id ? { ...s, status: 'offered', vanId: van.id, offeredAt: now, version: s.version + 1 } : s,
+      s.id === spot.id ? { ...s, status: 'offered', alert: 'none', vanId: van.id, offeredAt: now, version: s.version + 1 } : s,
     ),
     vans: state.vans.map((v) => (v.id === van.id ? { ...v, status: 'offered', spotId: spot.id, version: v.version + 1 } : v)),
   };
