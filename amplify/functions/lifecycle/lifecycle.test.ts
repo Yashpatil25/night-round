@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { DescribeTableCommand, DynamoDBClient, ListTagsOfResourceCommand } from '@aws-sdk/client-dynamodb';
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
-import { DescribeExecutionCommand, SFNClient, StartExecutionCommand } from '@aws-sdk/client-sfn';
+import { DescribeExecutionCommand, ListExecutionsCommand, SFNClient } from '@aws-sdk/client-sfn';
 import { Stack } from 'aws-cdk-lib';
 import { Function as LambdaFn } from 'aws-cdk-lib/aws-lambda';
 import { StateGraph } from 'aws-cdk-lib/aws-stepfunctions';
@@ -118,19 +118,26 @@ test('ladder on yashdev: offer → amber → reassign (van blocked, bed kept) �
   };
   await put('Shelter', { id: shelterId, name: 'Ladder test shelter (synthetic)', ...at, capacity: 10, type: 'women', typeSource: 'name',
     lastNightOccupied: 0, occupancyDate: '2026-01-05', held: 1, checkedIn: 0, coordSource: 'manual', version: 0, createdAt: t0, updatedAt: t0 });
-  await put('Spot', { id: spotId, night: '2026-01-06', ...at, place: 'Ladder test (synthetic)', groups: [group], status: 'open', alert: 'none',
-    reofferCount: 0, statusLine: 'Reported. Finding a van and a bed.', createdAt: t0, updatedAt: t0, lastReportAt: t0, version: 0, synthetic: true,
-    risk: { total: 60, who: 25, cold: 20, wait: 10, extra: 0, injured: 0 } });
   const van = (id: string, dLat: number) => ({ id, lat: at.lat + dLat, lng: at.lng, seats: 6, onboard: 0, status: 'idle', version: 0, createdAt: t0, updatedAt: t0 });
   await put('Van', van(vanA, 0.001)); // nearest: offered first, stays silent
   await put('Van', van(vanB, 0.003));
+  // Last: inserting the open spot starts its execution right away (case-start), so the vans must already exist.
+  await put('Spot', { id: spotId, night: '2026-01-06', ...at, place: 'Ladder test (synthetic)', groups: [group], status: 'open', alert: 'none',
+    reofferCount: 0, statusLine: 'Reported. Finding a van and a bed.', createdAt: t0, updatedAt: t0, lastReportAt: t0, version: 0, synthetic: true,
+    risk: { total: 60, who: 25, cold: 20, wait: 10, extra: 0, injured: 0 } });
   const get = async (model: string, id: string) => (await db.send(new GetCommand({ TableName: tables![model], Key: { id }, ConsistentRead: true }))).Item!;
   const until = async (what: string, ok: () => Promise<boolean>, ms = 30_000) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) if (await ok()) return;
     assert.fail(`timed out waiting for ${what}`);
   };
 
-  const { executionArn } = await sfn.send(new StartExecutionCommand({ stateMachineArn: machine, name: run, input: JSON.stringify({ spotId, timeScale: 1 / 60 }) }));
+  // No manual start: inserting the open spot (above) starts its execution through the Spot stream (case-start).
+  let executionArn: string | undefined;
+  await until('case-start started the execution', async () => {
+    const { executions } = await sfn.send(new ListExecutionsCommand({ stateMachineArn: machine, maxResults: 50 }));
+    executionArn = executions?.find((x) => x.name!.startsWith(`${spotId}-`))?.executionArn;
+    return executionArn !== undefined;
+  });
   await until('offer to the nearest van A', async () => (await get('Spot', spotId)).vanId === vanA);
   await until('amber after ~3 s', async () => (await get('Spot', spotId)).alert === 'amber');
   await until('reassigned to van B after ~2 s more (risk ≥ 50)', async () => (await get('Spot', spotId)).vanId === vanB);
