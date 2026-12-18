@@ -422,6 +422,8 @@ export async function simulate(input: SimulateInput): Promise<SimResult> {
     }
 
     // Board whole groups (a family is never split) while seats last; the rest wait for another van.
+    // Night Round only boards a group whose beds are all held: a group short of beds (more people than reported,
+    // and no room to book) is re-homed whole if a fitting shelter has room, or stays at the spot (red_no_bed).
     // Each rider takes its share of the group's held beds with it.
     const after = spot(sp.id);
     let seats = van(vanId).seats - van(vanId).onboard;
@@ -436,33 +438,22 @@ export async function simulate(input: SimulateInput): Promise<SimResult> {
         left.push(i);
         return;
       }
+      let shelterId = g.holdShelterId;
+      if (nr && g.heldBeds < n) {
+        const to = rehome({ category: g.category, n, own: g.heldBeds > 0 ? g.holdShelterId : undefined, ownHeld: g.heldBeds }, after);
+        if (!to) {
+          left.push(i);
+          log('red_no_bed', `At ${sp.place}: no bed that fits ${describe(g.category, n, g.elderly)}. They stay at the spot; the operator is alerted.`, { spotId: sp.id, vanId });
+          return;
+        }
+        if (g.holdShelterId && g.heldBeds > 0) releaseBeds(g.holdShelterId, g.heldBeds);
+        setShelter(to, (x) => ({ ...x, held: x.held + n, version: x.version + 1 }));
+        shelterId = to;
+      }
       seats -= n;
       boardedGroups.push(i);
-      let held = g.heldBeds;
-      for (const p of ps) {
-        const mine = Math.min(held, p.actualCount);
-        held -= mine;
-        riders.push({ personId: p.id, n: p.actualCount, category: g.category, shelterId: mine > 0 ? g.holdShelterId : undefined, held: mine });
-      }
+      for (const p of ps) riders.push({ personId: p.id, n: p.actualCount, category: g.category, shelterId: nr ? shelterId : undefined, held: nr ? p.actualCount : 0 });
     });
-    // Night Round never drives anyone without a bed: a rider short of beds is re-homed now (whole group), or stays.
-    if (nr) {
-      for (const r of [...riders]) {
-        if (r.held >= r.n) continue;
-        if (r.held > 0) releaseBeds(r.shelterId!, r.held);
-        r.held = 0;
-        r.shelterId = undefined;
-        const to = rehome(r, after);
-        if (to) {
-          r.shelterId = to;
-          r.held = r.n;
-          setShelter(to, (x) => ({ ...x, held: x.held + r.n, version: x.version + 1 }));
-        } else {
-          riders.splice(riders.indexOf(r), 1);
-          log('red_no_bed', `At ${sp.place}: no bed that fits ${describe(r.category, r.n, false)}. They stay; the operator is alerted.`, { spotId: sp.id, vanId });
-        }
-      }
-    }
     for (const r of riders) people.get(r.personId)!.onboard = true;
     const boarded = riders.reduce((n, r) => n + r.n, 0);
     // The boarded groups' holds now travel with their riders.
@@ -511,9 +502,9 @@ export async function simulate(input: SimulateInput): Promise<SimResult> {
   }
 
   /** Nearest shelter that fits with room for the whole group (the operator phones round). '' if none. */
-  function rehome(r: Rider, from: { lat: number; lng: number }): string {
+  function rehome(r: { category: Category; n: number; own?: string; ownHeld?: number }, from: { lat: number; lng: number }): string {
     const ok = s.shelters
-      .filter((x) => fits(r.category, x) && estimatedFree(x) >= r.n)
+      .filter((x) => fits(r.category, x) && estimatedFree(x) + (x.id === r.own ? r.ownHeld ?? 0 : 0) >= r.n)
       .sort((a, b) => distanceM(from, a) - distanceM(from, b) || (a.id < b.id ? -1 : 1));
     return ok[0]?.id ?? '';
   }

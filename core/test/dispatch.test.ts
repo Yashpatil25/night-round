@@ -83,6 +83,17 @@ describe('dispatch: beds before vans (§4.3, §9)', () => {
     expect(vanOf(state, 'A').status).toBe('idle');
   });
 
+  it('mixed spot: the van goes for the man with a bed; the family with none stays red_no_bed', async () => {
+    const vans = [van('A', -100)];
+    const s = night([report(at('23:30'), 'man'), report(at('23:31'), 'family', 9, { at: near(20) })], vans);
+    expect(s.spots).toHaveLength(1);
+    const { state, offers } = await dispatch(s, at('23:31'), straightLineTravel, WARM);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({ vanId: 'A', seats: 1, overflow: 0, noBed: 9, stops: ['NS101'] });
+    expect(spotOf(state)).toMatchObject({ status: 'offered', alert: 'red_no_bed' });
+    expect(spotOf(state).groups.map((g) => g.heldBeds)).toEqual([1, 0]);
+  });
+
   it('never an incompatible shelter: a man is never held at a women’s or special shelter', async () => {
     const { state } = await dispatch(night([report(at('23:30'), 'man')], [van('A', 0)]), at('23:30'), straightLineTravel, WARM);
     expect(spotOf(state).groups[0]!.holdShelterId).toBe('NS101');
@@ -259,7 +270,7 @@ describe('dispatch properties', () => {
     status: fc.constantFrom<VanStatus>('idle', 'idle', 'idle', 'blocked', 'toSpot'),
   });
 
-  it('one offer per van, every offer fully held, no van for red_no_bed, and risk order respected', async () => {
+  it('one offer per van, every rider has a held bed, no van when nobody has one, and risk order respected', async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.array(arbReport, { minLength: 1, maxLength: 12 }),
@@ -282,10 +293,12 @@ describe('dispatch properties', () => {
           for (const o of offers) {
             const sp = state.spots.find((x) => x.id === o.spotId)!;
             expect(sp.status).toBe('offered');
-            expect(sp.alert).not.toBe('red_no_bed');
-            expect(sp.groups.every((g) => g.heldBeds === g.count)).toBe(true);
+            const withBeds = sp.groups.filter((g) => g.heldBeds === g.count).reduce((n, g) => n + g.count, 0);
+            expect(withBeds).toBeGreaterThan(0);
+            expect(o.seats + o.overflow).toBe(withBeds); // only people with a held bed ride
+            expect(o.noBed).toBe(headCount(sp) - withBeds);
+            expect(sp.alert === 'red_no_bed').toBe(o.noBed > 0);
             expect(o.seats).toBeLessThanOrEqual(6);
-            expect(o.seats + o.overflow).toBe(headCount(sp));
           }
           // A spot left waiting with all beds held means every idle van was used, on spots at least as risky.
           const waiting = state.spots.filter((x) => x.status === 'open' && x.alert !== 'red_no_bed' && headCount(x) > 0);
