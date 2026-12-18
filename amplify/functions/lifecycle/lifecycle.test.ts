@@ -16,7 +16,7 @@ import { CHANGE, plan } from './handler';
 test('plan: the §4.4 ladder in seconds, scaled by timeScale, never under 1 s', () => {
   assert.deepEqual(plan(60, 1), { offer: 180, remind: 120, noVan: 120, outcome: 21600 });
   assert.deepEqual(plan(49, 1), { offer: 180, remind: 420, noVan: 120, outcome: 21600 }, 'below 50: reassigned at 10 min');
-  assert.deepEqual(plan(50, 1 / 60), { offer: 3, remind: 2, noVan: 2, outcome: 360 });
+  assert.deepEqual(plan(50, 1 / 60), { offer: 3, remind: 2, noVan: 10, outcome: 360 }, 'no-van wait floored at 10 s, so a cold dispatcher run never shows a false red');
   assert.equal(plan(10, 1 / 1000).offer, 1);
   for (const bad of [0, -1, 2, NaN]) assert.throws(() => plan(60, bad), /timeScale/);
 });
