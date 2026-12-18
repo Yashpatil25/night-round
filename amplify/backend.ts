@@ -132,7 +132,6 @@ for (const [model, status] of [['Spot', 'open'], ['Van', 'idle']] as const) {
   }));
 }
 
-// caseStep / dispatchSpot / deskNotice / reportChange accept only these roles (the replay Lambda calls reportChange through ingest) (checked in the mutations Lambda, on top of the schema rule).
 // Live replay: the run item lives in SimCache. The replay Lambda resolves startReplay/stopReplay/getReplay and, invoked
 // asynchronously by itself, feeds the night's reports (through the mutations code: ingest) and plays the crews.
 const replayFn = backend.replay.resources.lambda;
@@ -162,7 +161,8 @@ backend.mutations.addEnvironment('DISPATCH_FUNCTION', dispatchFn.functionName);
 new Policy(sfStack, 'MutationsStartDispatch', { roles: [backend.mutations.resources.lambda.role!],
   statements: [new PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [dispatchFn.functionArn] })] });
 
-// caseStep / dispatchSpot / deskNotice / reportChange accept only these roles (the replay Lambda calls reportChange through ingest)
+// caseStep / dispatchSpot / deskNotice / reportChange accept only these roles (the replay Lambda calls reportChange through ingest),
+// checked in the mutations Lambda on top of the schema rule.
 backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn, backend.mutations.resources.lambda, replayFn].map((fn) => fn.role!.roleName).join(','));
 
 // A new report (submitReport): re-dispatch, so a person merged into an existing spot gets a bed hold too.

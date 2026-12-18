@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateNight } from '../../../core/src/generate';
 import { FIXED_NIGHTS } from '../simulate/contract';
-import { ACCEPT_AFTER_MIN, ARRIVE_AFTER_MIN, badStart, crewCounts, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, replayReport, silentAt, TICK_MS } from './handler';
+import { ACCEPT_AFTER_MIN, ARRIVE_AFTER_MIN, badStart, crewCounts, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, newRecoveries, replayReport, silentAt, TICK_MS } from './handler';
 import { plan } from '../lifecycle/handler';
 import { archivedTempC, clockMs, NIGHT_MIN, nightStartOf, running, timeFor, timeScaleFor, type ReplayRun } from './run';
 
@@ -131,6 +131,16 @@ test('crewMoves: a blocked van the script did not silence is recovered (stand-in
   assert.deepEqual(crewMoves(vans, new Map(), 0, () => true), []);
 });
 
+test('stand-in recovery notice: once per block, not every tick while "I\'m available" keeps failing; a new block gets a new one', () => {
+  const noticed = new Set<string>();
+  const blocked = [{ id: 'van-A', status: 'blocked' }, { id: 'van-B', status: 'idle' }];
+  assert.deepEqual(newRecoveries(blocked, ['van-A'], noticed), ['van-A'], 'first tick of the block: notice');
+  for (let tick = 0; tick < 5; tick++) assert.deepEqual(newRecoveries(blocked, ['van-A'], noticed), [], 'still blocked (vanAvailable failing): no repeat');
+  assert.deepEqual(newRecoveries([{ id: 'van-A', status: 'idle' }], [], noticed), [], 'recovered');
+  assert.deepEqual(newRecoveries(blocked, ['van-A'], noticed), ['van-A'], 'blocked again later: a new notice');
+  assert.deepEqual(newRecoveries([...blocked, { id: 'van-C', status: 'blocked' }], ['van-A', 'van-C'], noticed), ['van-C'], 'per van');
+});
+
 test('feeder tick: a crew sees an offer and accepts it before amber, at the fastest replay scale', () => {
   const amberS = plan(0, 1 / 120).offer; // 2 s at 1/120 (Step Functions rounds to whole seconds)
   // Worst case: the offer lands just after a scan, so the accept goes out ACCEPT_AFTER_MIN + one tick later (+ the tick's own work).
@@ -142,6 +152,24 @@ test('startReplay / stopReplay: demo (judge) accounts are refused before anythin
   for (const identity of [{ sub: 'j', groups: ['desk', 'demo'] }, { sub: 'j', claims: { 'cognito:groups': ['desk', 'demo'] } }]) {
     assert.deepEqual(await handler({ fieldName: 'startReplay', arguments: args, identity }), { ok: false, code: DEMO_NOT_ALLOWED });
     assert.deepEqual(await handler({ fieldName: 'stopReplay', arguments: {}, identity }), { ok: false, code: DEMO_NOT_ALLOWED });
+  }
+});
+
+test('startReplay while a run is going: ALREADY_RUNNING before the night counter moves', async () => {
+  const { DynamoDBDocumentClient } = await import('@aws-sdk/lib-dynamodb');
+  const sent: string[] = [];
+  const now = Date.now(), going = { ...run, startedAt: new Date(now - 10e3).toISOString(), endsAt: new Date(now + 60e3).toISOString() };
+  const saved = DynamoDBDocumentClient.prototype.send;
+  DynamoDBDocumentClient.prototype.send = (async (c: { constructor: { name: string } }) => {
+    sent.push(c.constructor.name);
+    return c.constructor.name === 'GetCommand' ? { Item: going } : {};
+  }) as never;
+  try {
+    assert.deepEqual(await handler({ fieldName: 'startReplay', arguments: { date: '2026-01-06', seed: 7, timeScale: 1 / 120 }, identity: { sub: 't', groups: ['desk'] } }),
+      { ok: false, code: 'ALREADY_RUNNING' });
+    assert.deepEqual(sent, ['GetCommand'], 'no UpdateCommand: the counter is untouched');
+  } finally {
+    DynamoDBDocumentClient.prototype.send = saved;
   }
 });
 

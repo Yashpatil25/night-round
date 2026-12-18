@@ -101,6 +101,17 @@ export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, si
 }
 
 /**
+ * Which recovered vans get a desk notice on this tick: once per block, not on every tick while "I'm available" keeps
+ * failing. A van seen unblocked again is forgotten, so a later block gets its own notice. Updates `noticed`.
+ */
+export function newRecoveries(vans: Item[], recovering: string[], noticed: Set<string>): string[] {
+  for (const v of vans) if (v.status !== 'blocked') noticed.delete(v.id as string);
+  const fresh = recovering.filter((id) => !noticed.has(id));
+  for (const id of fresh) noticed.add(id);
+  return fresh;
+}
+
+/**
  * What the feeder does on this tick. 'exit': the run was replaced or stopReplay ended it (stopReplay stops the cases).
  * 'end': the hard stop, independent of stopReplay: at endsAt (04:00 on the replay clock) the run is over and the
  * feeder stops its cases. So a run always ends within 6 h × timeScale, and the self-invoke chain with it.
@@ -146,6 +157,9 @@ export async function startReplay(a: { date?: unknown; seed?: unknown; timeScale
   const bad = badStart(a.date, a.seed, timeScale);
   if (bad) return { ok: false, code: bad };
   const date = a.date as string, seed = a.seed as number;
+  // Checked before the night counter, so a refused start doesn't use up a night number. The conditional Put below is
+  // still the real guard (two starts at the same moment: one gets ALREADY_RUNNING there, after taking a number).
+  if (running(await getRun())) return { ok: false, code: 'ALREADY_RUNNING' };
   const n = (await db.send(new UpdateCommand({ TableName: T.run, Key: { key: 'replay#count' }, UpdateExpression: 'ADD n :one',
     ExpressionAttributeValues: { ':one': 1 }, ReturnValues: 'UPDATED_NEW' }))).Attributes!.n as number;
   const night = `replay-${date}-s${seed}-${n}`;
@@ -211,6 +225,8 @@ export async function feed(night: string): Promise<void> {
   const ownerOf = new Map(gen.truth.flatMap((p) => p.reportIds.map((id) => [id.split(':').pop()!, p] as const))); // report-N → the real person
   const gql = await appsync();
   let sent = run.sent ?? 0, scriptSent = run.scriptSent ?? 0;
+  // shortcut: kept per invocation, so a van still blocked across the 14-min handover gets one more notice; fine for one demo night.
+  const noticed = new Set<string>();
 
   while (true) {
     const tickStart = Date.now();
@@ -238,12 +254,17 @@ export async function feed(night: string): Promise<void> {
       scan(T.van).then((vs) => vs.filter((v) => run!.vans.includes(v.id as string))),
       scan(T.spot, { expr: 'night = :n', values: { ':n': night } }),
     ]);
-    await Promise.all(crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms), (spot) => crewCounts(spot.groups as { count: number; reportIds?: string[] }[], ownerOf)).map(async (m) => {
+    const moves = crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms),
+      (spot) => crewCounts(spot.groups as { count: number; reportIds?: string[] }[], ownerOf));
+    const fresh = new Set(newRecoveries(vans, moves.filter((m) => m.kind === 'recover').map((m) => m.vanId), noticed));
+    await Promise.all(moves.map(async (m) => {
       const fail = (x: unknown) => console.warn(m.kind, m.vanId, JSON.stringify(x).slice(0, 300));
-      if (m.kind === 'recover') { // visible on the desk and in the logs: a working van was escalated (should not happen)
-        console.warn('stand-in recovery', m.vanId);
-        await gql.graphql({ query: DESK_NOTICE, variables: { night, text: `Stand-in recovery: ${m.vanId} was blocked though the script didn't silence it; its stand-in crew tapped "I'm available".` } }).catch(fail);
-        await gql.graphql({ query: VAN_AVAILABLE, variables: { vanId: m.vanId } }).catch(fail);
+      if (m.kind === 'recover') { // visible on the desk and in the logs (once per block): a working van was escalated (should not happen)
+        if (fresh.has(m.vanId)) {
+          console.warn('stand-in recovery', m.vanId);
+          await gql.graphql({ query: DESK_NOTICE, variables: { night, text: `Stand-in recovery: ${m.vanId} was blocked though the script didn't silence it; its stand-in crew tapped "I'm available".` } }).catch(fail);
+        }
+        await gql.graphql({ query: VAN_AVAILABLE, variables: { vanId: m.vanId } }).catch(fail); // retried every tick until it works
       } else {
         await gql.graphql(m.kind === 'accept' ? { query: ACCEPT, variables: { spotId: m.spotId, vanId: m.vanId } }
           : m.kind === 'pickup' ? { query: PICKUP, variables: { spotId: m.spotId, vanId: m.vanId, counts: m.counts } }
