@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
-import { DEMO_SYNTHETIC_ONLY, demoRefusal, handler, isDemo } from './handler';
+import { isDemo } from '../demo';
+import { DEMO_SYNTHETIC_ONLY, demoRefusal, handler } from './handler';
 
 const demoDesk = { sub: 'u1', groups: ['desk', 'demo'] };
 const realDesk = { sub: 'u2', groups: ['desk'] };

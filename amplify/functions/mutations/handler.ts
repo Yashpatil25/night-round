@@ -5,6 +5,7 @@ import { SendTaskSuccessCommand, SFNClient } from '@aws-sdk/client-sfn';
 import { addReport, type MergeResult } from '../../../core/src/merge';
 import type { NightState } from '../../../core/src/state';
 import type { Category, Report } from '../../../shared/types';
+import { isDemo } from '../demo';
 import { appsync, CHANGE } from '../lifecycle/handler';
 import { currentRun, isReplayNight, nowFor, running } from '../replay/run';
 import { planHolds, planOutcome, type HoldGroup, type ShelterBeds } from './beds';
@@ -616,13 +617,6 @@ type AmplifyEvent = { fieldName: string; arguments: Args; identity?: Identity };
 
 const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice', 'reportChange']);
 
-export const DEMO_GROUP = 'demo';
-/** A judge's demo account: in the `demo` group (as well as desk or van). Groups come from the identity or the token claims. */
-export function isDemo(id: Identity): boolean {
-  const i = id as { groups?: unknown; claims?: Record<string, unknown> } | null | undefined;
-  const g = i?.groups ?? i?.claims?.['cognito:groups'];
-  return Array.isArray(g) && g.includes(DEMO_GROUP);
-}
 // Spot actions a demo account may take only on synthetic spots. Every new spot mutation (recordPickup, splitGroup) goes here.
 const DEMO_SPOT_ACTIONS = new Set(['acceptOffer', 'operatorAcceptByPhone', 'recordOutcome']);
 export const DEMO_SYNTHETIC_ONLY = 'DEMO_SYNTHETIC_ONLY';
