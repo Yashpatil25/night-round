@@ -4,14 +4,17 @@ import { AttributeType, BillingMode, Table } from 'aws-cdk-lib/aws-dynamodb';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { CfnFunction } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
+import { DefinitionBody, StateMachine, StateMachineType } from 'aws-cdk-lib/aws-stepfunctions';
 import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
 import type { IConstruct } from 'constructs';
 import { auth } from './auth/resource';
 import { data } from './data/resource';
+import { caseLifecycleChain } from './functions/lifecycle/machine';
+import { lifecycle } from './functions/lifecycle/resource';
 import { mutations } from './functions/mutations/resource';
 import { simulate } from './functions/simulate/resource';
 
-const backend = defineBackend({ auth, data, mutations, simulate });
+const backend = defineBackend({ auth, data, mutations, simulate, lifecycle });
 
 // R1: every resource in every nested stack carries project=winter-hacks.
 Tags.of(backend.stack).add('project', 'winter-hacks');
@@ -61,8 +64,19 @@ new AwsCustomResource(Stack.of(simLambda), 'SimPrecompute', {
   installLatestAwsSdk: false,
 });
 
+// ---- Case lifecycle (§4.4, §6.5): the chain lives in functions/lifecycle/machine.ts.
+const lifecycleFn = backend.lifecycle.resources.lambda;
+const sfStack = Stack.of(lifecycleFn);
+tables.Spot.grantReadData(lifecycleFn);
+backend.lifecycle.addEnvironment('SPOT_TABLE', tables.Spot.tableName);
+const caseLifecycle = new StateMachine(sfStack, 'CaseLifecycle', {
+  stateMachineType: StateMachineType.STANDARD,
+  definitionBody: DefinitionBody.fromChainable(caseLifecycleChain(sfStack, lifecycleFn)),
+});
+caseLifecycle.grantTaskResponse(backend.mutations.resources.lambda);
+
 // Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
-backend.addOutput({ custom: { tables: tableNames } });
+backend.addOutput({ custom: { tables: tableNames, caseLifecycleArn: caseLifecycle.stateMachineArn } });
 
 // R1: 1-day log retention on every Lambda, including Amplify/CDK helper Lambdas that
 // would otherwise create never-expiring /aws/lambda/* log groups on first run.

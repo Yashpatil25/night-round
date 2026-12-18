@@ -1,4 +1,5 @@
 import { a, defineData, type ClientSchema } from '@aws-amplify/backend';
+import { lifecycle } from '../functions/lifecycle/resource';
 import { mutations } from '../functions/mutations/resource';
 import { simulate } from '../functions/simulate/resource';
 
@@ -62,7 +63,7 @@ const eventFields = {
 };
 const row = { id: a.id().required(), createdAt: a.datetime().required(), updatedAt: a.datetime().required() };
 
-const schema = a.schema({
+export const schema = a.schema({
   Category: a.enum(['man', 'woman', 'child', 'family']),
   ShelterType: a.enum(['men', 'women', 'family', 'special']),
   TypeSource: a.enum(['name', 'default']),
@@ -146,7 +147,7 @@ const schema = a.schema({
   // Each returns the rows it wrote; onChange pushes them live to /desk and /van.
   // Server-side writes (Step Functions) must also go through AppSync mutations so they reach onChange.
   // Nullable on purpose: onChange inherits this type and is null when a client first subscribes.
-  // code: OK | ALREADY_TAKEN | NOT_BLOCKED | NOT_FOUND | ALREADY_DONE | NO_BED | CONFLICT
+  // code: OK | ALREADY_TAKEN | NOT_BLOCKED | NOT_FOUND | ALREADY_DONE | NO_BED | CONFLICT | NO_VAN | NOT_OPEN | NOT_OFFERED | BAD_STEP
   Change: a.customType({
     ok: a.boolean().required(),
     code: a.string().required(),
@@ -181,6 +182,16 @@ const schema = a.schema({
     .returns(a.ref('Change'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.groups(['van', 'desk'])]),
+
+  // Case lifecycle step (offer | remind | reassign | await_outcome), called only by the Step Functions task Lambda.
+  // The real caller is the lifecycle Lambda's IAM role (schema-level allow.resource below). Amplify requires an op-level
+  // rule too, so it names a Cognito group that no user is ever put in: no person can call caseStep.
+  caseStep: a
+    .mutation()
+    .arguments({ spotId: a.id().required(), step: a.string().required(), taskToken: a.string() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.group('step-functions-only')]),
 
   // ---- Night simulation (§6.4). Public via the API key, but only for the fixed nights × seeds,
   // served from the DynamoDB cache; public fresh runs (misses, edits) are capped per IST day; edits are size-capped. The timeline is AWSJSON (shape owned by /core).
@@ -242,10 +253,10 @@ const schema = a.schema({
 
   onChange: a
     .subscription()
-    .for([a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome')])
+    .for([a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep')])
     .handler(a.handler.custom({ entry: './onChange.js' }))
     .authorization((allow) => [allow.groups(['desk', 'van'])]),
-});
+}).authorization((allow) => [allow.resource(lifecycle).to(['mutate'])]);
 
 export type Schema = ClientSchema<typeof schema>;
 
