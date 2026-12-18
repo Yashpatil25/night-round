@@ -13,3 +13,18 @@ export {
 } from './merge';
 export { risk, rescore, isHighRisk, showCall112, HIGH_RISK } from './risk';
 export { holdBeds, crewCount, estimatedFree, fits } from './holds';
+export {
+  generateNight,
+  mergeAudit,
+  replayNight,
+  seededRandom,
+  nightTime,
+  REFERENCE_NIGHT,
+  DEFAULT_PEOPLE,
+  DEFAULT_VANS,
+  HOTSPOTS,
+  type NightConfig,
+  type GeneratedNight,
+  type TrueGroup,
+  type ScriptEvent,
+} from './generate';
