@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateNight } from '../../../core/src/generate';
 import { FIXED_NIGHTS } from '../simulate/contract';
-import { ACCEPT_AFTER_MIN, badStart, crewMoves, INSIDE_AFTER_MIN, replayReport, silentAt } from './handler';
+import { ACCEPT_AFTER_MIN, badStart, crewMoves, DEMO_NOT_ALLOWED, handler, INSIDE_AFTER_MIN, replayReport, silentAt } from './handler';
 import { archivedTempC, clockMs, NIGHT_MIN, nightStartOf, running, timeFor, timeScaleFor, type ReplayRun } from './run';
 
 const startedAt = '2026-12-18T15:00:00.000Z';
@@ -102,4 +102,11 @@ test('crewMoves: accept after a minute, inside after the drive; a silent van doe
     { kind: 'inside', spotId: 's3', vanId: 'van-C' },
   ]);
   assert.deepEqual(crewMoves(vans, spots, now, () => false).map((m) => m.vanId), ['van-A', 'van-B', 'van-C']);
+});
+
+test('startReplay: demo (judge) accounts are refused before anything is written; it resets every shelter\'s counts', async () => {
+  const args = { date: '2026-01-06', seed: 7, timeScale: 1 / 120 };
+  for (const identity of [{ sub: 'j', groups: ['desk', 'demo'] }, { sub: 'j', claims: { 'cognito:groups': ['desk', 'demo'] } }]) {
+    assert.deepEqual(await handler({ fieldName: 'startReplay', arguments: args, identity }), { ok: false, code: DEMO_NOT_ALLOWED });
+  }
 });

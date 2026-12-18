@@ -5,6 +5,7 @@ import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { ListExecutionsCommand, SFNClient, StopExecutionCommand } from '@aws-sdk/client-sfn';
 import { generateNight, type ScriptEvent } from '../../../core/src/generate';
 import type { Report } from '../../../shared/types';
+import { isDemo } from '../demo';
 import { appsync, CHANGE } from '../lifecycle/handler';
 import { ingest } from '../mutations/handler';
 import { FIXED_NIGHTS } from '../simulate/contract';
@@ -17,6 +18,8 @@ const T = { run: process.env.COUNTER_TABLE!, spot: process.env.SPOT_TABLE!, van:
 type Item = Record<string, unknown>;
 export type RunResult = Partial<ReplayRun> & { ok: boolean; code: string; stoppedAt?: string };
 
+/** startReplay from a demo (judge) account: refused, because a replay resets every shelter's counts. Judges use /replay. */
+export const DEMO_NOT_ALLOWED = 'DEMO_NOT_ALLOWED';
 export const TICK_MS = 2000; // real time between feeder ticks (2 replay-min at 1/60)
 export const ACCEPT_AFTER_MIN = 1; // replay minutes before a crew accepts an offer
 // shortcut: a fixed drive + handover time, no route; the crew records `inside` without a pickup count until recordPickup lands.
@@ -118,7 +121,10 @@ export async function startReplay(a: { date?: unknown; seed?: unknown; timeScale
     throw e;
   }
   // The night starts clean: the replay's vans idle at their start points, every shelter's held and checked-in at 0.
-  // shortcut: shelter counts are shared by every night, so a replay resets tonight's demo counts too; per-night counts later.
+  // DEMO DATA ONLY: this reset zeroes held/checkedIn on EVERY shelter row. It is for Live replays on demo data and must
+  // never run against production shelter data with real cases (it would wipe their bed holds and check-ins). Team desk
+  // accounts only (demo accounts get DEMO_NOT_ALLOWED in the handler).
+  // shortcut: shelter counts are shared by every night; per-night counts would remove the reset.
   const t = run.startedAt;
   for (const v of gen.vans) {
     const old = (await db.send(new GetCommand({ TableName: T.van, Key: { id: v.id } }))).Item;
@@ -200,11 +206,12 @@ export async function feed(night: string): Promise<void> {
   }
 }
 
-type Event = { feed?: string; fieldName?: string; arguments?: Record<string, unknown> };
+type Event = { feed?: string; fieldName?: string; arguments?: Record<string, unknown>; identity?: unknown };
 export const handler = async (e: Event): Promise<RunResult | null | void> => {
   if (e.feed) return feed(e.feed);
   switch (e.fieldName) {
-    case 'startReplay': return startReplay(e.arguments ?? {});
+    case 'startReplay': // team (non-demo) desk accounts only: it resets shelter counts (see startReplay)
+      return isDemo(e.identity) ? { ok: false, code: DEMO_NOT_ALLOWED } : startReplay(e.arguments ?? {});
     case 'stopReplay': return stopReplay();
     case 'getReplay': return getReplay();
     default: throw new Error(`Unknown field ${e.fieldName}`);
