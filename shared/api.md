@@ -23,12 +23,12 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 | `listShelters` | — | Shelters |
 | `listEvents` | — | Event log (`DeskEvent` in `shared/types.ts`; the Amplify model is `Event`). Amplify also generates `listEventByNightAndT(night, t?)` for one night, sorted by time. |
 | `getStatus` | `token` | The reporter's status line only. |
-| `simulateNight` | `date, seed, strategy ('nr' \| 'base'), edits?` | `{ date, seed, strategy, night, engine, cached, computedAt, metrics, timeline }`. Lambda running `/core`, cached in DynamoDB. Only the fixed set: nights `2026-01-06` (default), `2026-01-05`, `2026-01-07` (the last two are placeholders until A's night config) × seeds 1–20. **Cache hits are free for everyone.** **Public (API key):** each fresh run (a cache miss, with or without `edits`) takes one of **200 slots per IST day**; after that, `DAILY_LIMIT` until midnight IST (cached replays keep working). Signed-in users are not capped. `edits`: at most 5, kinds `addReport` / `silenceVan`; edited results are cached for 1 day. |
+| `simulateNight` | `date, seed, strategy ('nr' \| 'base'), edits?` | `{ date, seed, strategy, night, engine, cached, computedAt, metrics, timeline }`. Lambda running `/core`, cached in DynamoDB. Only the fixed set: nights `2026-01-06` (default), `2026-01-08`, `2026-01-12` (each with its archived hourly temperatures) × seeds 1–20. `engine` is `core-<hash>`: it changes whenever `/core` or the replay weather changes, and the cache recomputes. **Cache hits are free for everyone.** **Public (API key):** each fresh run (a cache miss, with or without `edits`) takes one of **200 slots per IST day**; after that, `DAILY_LIMIT` until midnight IST (cached replays keep working). Signed-in users are not capped. `edits`: at most 5, kinds `addReport` / `silenceVan`; edited results are cached for 1 day. |
 | `compareNights` | `date, seeds[]?` | `{ date, engine, rows: [{ seed, nr, base }], summary: [{ metric, nrMean, nrMin, nrMax, baseMean, baseMin, baseMax }] }`. Omit `seeds` for all 20. Same rule: cache hits free; each public fresh run takes a slot. |
 
-**`timeline` is an AWSJSON string: call `JSON.parse(result.timeline)` before using it.** Shape (provisional until `/core`'s `simulate()` lands; today's results come from a stub, `engine: "stub-1"`, with every event text starting `[stub]`):
+**`timeline` is an AWSJSON string: call `JSON.parse(result.timeline)` before using it.** Shape: `/core`'s `SimTimeline` (`core/src/simulate.ts`). **Frames are deltas:** each frame holds only the rows that changed since the previous one (the first has every van and shelter); keep the latest row per id for the full picture at a time.
 ```ts
-type Timeline = { night: string; events: DeskEvent[]; frames: { t: string; spots: Spot[]; vans: Van[]; shelters: { id: string; held: number; checkedIn: number }[] }[] };
+type Timeline = { night: string; frameMode: 'delta'; events: DeskEvent[]; frames: { t: string; spots: Spot[]; vans: Van[]; shelters: { id: string; held: number; checkedIn: number }[] }[] };
 ```
 
 ## Subscriptions
