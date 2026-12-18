@@ -8,6 +8,8 @@ import { BASELINE_NOTICE_MIN, simulate, type SimEdit, type SimResult, type Strat
 const SHELTERS = shelterData as Shelter[];
 const TEMPS = weather.nights[REFERENCE_NIGHT];
 const SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
+// 20-seed tests take ~0.3–2 s here but several times that on a busy machine; vitest's 5 s default stays for the rest.
+const HEAVY = { timeout: 60_000 };
 
 const temps = (date: string) => (weather.nights as Record<string, Record<string, number>>)[date]!;
 const run = (gen: GeneratedNight, strategy: Strategy, edits?: SimEdit[]) => simulate({ gen, shelters: SHELTERS, strategy, tempByHour: temps(gen.date), edits });
@@ -45,7 +47,7 @@ describe('simulate: determinism and shape', () => {
     for (const [a, b] of r.timeline.frames.slice(1).map((f, i) => [r.timeline.frames[i]!, f] as const)) expect(Date.parse(b.t)).toBeGreaterThan(Date.parse(a.t));
   });
 
-  it('stays well under DynamoDB’s 400 KB item limit on all 20 reference nights', async () => {
+  it('stays well under DynamoDB’s 400 KB item limit on all 20 reference nights', HEAVY, async () => {
     for (const seed of SEEDS) {
       for (const strategy of ['nr', 'base'] as const) {
         expect(JSON.stringify((await run(ref(seed), strategy)).timeline).length).toBeLessThan(350_000);
@@ -55,7 +57,7 @@ describe('simulate: determinism and shape', () => {
 });
 
 describe('simulate: rules hold all night (§9), 20 seeds × both strategies', () => {
-  it('beds never go negative or past the estimated free beds; vans never carry more than 6', async () => {
+  it('beds never go negative or past the estimated free beds; vans never carry more than 6', HEAVY, async () => {
     for (const seed of SEEDS) {
       for (const strategy of ['nr', 'base'] as const) {
         const r = await run(ref(seed), strategy);
@@ -71,7 +73,7 @@ describe('simulate: rules hold all night (§9), 20 seeds × both strategies', ()
     }
   });
 
-  it('Night Round never drives anyone to a shelter that turns them away; the baseline does', async () => {
+  it('Night Round never drives anyone to a shelter that turns them away; the baseline does', HEAVY, async () => {
     let base = 0;
     for (const seed of SEEDS) {
       expect((await run(ref(seed), 'nr')).metrics.turnedAway).toBe(0);
@@ -80,7 +82,7 @@ describe('simulate: rules hold all night (§9), 20 seeds × both strategies', ()
     expect(base).toBeGreaterThan(0);
   });
 
-  it('Night Round holds beds before any van moves: every offer comes after its spot’s beds_held', async () => {
+  it('Night Round holds beds before any van moves: every offer comes after its spot’s beds_held', HEAVY, async () => {
     for (const seed of SEEDS) {
       const ev = (await run(ref(seed), 'nr')).timeline.events;
       for (const o of ev.filter((e) => e.kind === 'offered')) {
@@ -91,7 +93,7 @@ describe('simulate: rules hold all night (§9), 20 seeds × both strategies', ()
     }
   });
 
-  it('the metrics are whole people, consistent, and never NaN', async () => {
+  it('the metrics are whole people, consistent, and never NaN', HEAVY, async () => {
     for (const seed of SEEDS) {
       for (const strategy of ['nr', 'base'] as const) {
         const m = (await run(ref(seed), strategy)).metrics;

@@ -17,7 +17,7 @@ type Rule = { moment: string; kind: string; title: string; why: string; match?: 
 
 const MOMENTS = [
   { moment: 'repeat', kind: 'report_same', title: 'A repeat report is counted once',
-    why: 'Same category, count and elderly flag, close to the first report and within 30 min: the same person. They get one bed and one seat, not two.' },
+    why: 'Same category, count and elderly flag, the same injured / intoxicated / no-blanket flags, within 75 m of that person\'s earlier reports and within 30 min of the latest one: the same person. They get one bed and one seat, not two.' },
   { moment: 'different', kind: 'report_different', title: 'A different person adds up',
     why: 'Anything that differs from the people already at the spot is a new group, so the head-count goes up. When in doubt, the system does not merge: a missed merge only wastes a seat, a wrong one leaves someone behind.' },
   { moment: 'bed_first', kind: 'beds_held', title: 'A bed is held before any van moves',

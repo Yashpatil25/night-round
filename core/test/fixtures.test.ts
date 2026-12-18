@@ -24,6 +24,8 @@ const run = (date: string, seed: number, strategy: Strategy): Promise<SimResult>
   simulate({ gen: generateNight(seed, { date }), shelters, strategy, tempByHour: temps(date) });
 
 const json = (x: unknown) => `${JSON.stringify(x, null, 2)}\n`;
+// 20-seed tests take well under a second here but several times that on a busy machine; the 5 s default stays elsewhere.
+const HEAVY = { timeout: 60_000 };
 
 // ---- compareNights shape (shared/api.md), same summary maths as the Lambda (mean / min / max, no rounding)
 type Row = { seed: number; nr: Metrics; base: Metrics };
@@ -137,7 +139,7 @@ describe('fixtures for /app: simulateNight results (core/fixtures)', () => {
   });
 
   for (const date of NIGHTS) {
-    it(`compareNights ${date}: 20 seeds × both strategies, the Lambda's response shape`, async () => {
+    it(`compareNights ${date}: 20 seeds × both strategies, the Lambda's response shape`, HEAVY, async () => {
       const rows = await rowsFor(date);
       await expect(json({ date, engine: ENGINE, rows, summary: summarise(rows) })).toMatchFileSnapshot(`../fixtures/compareNights-${date}.json`);
     });
@@ -145,7 +147,7 @@ describe('fixtures for /app: simulateNight results (core/fixtures)', () => {
 });
 
 describe('results table (docs/results.md)', () => {
-  it('is generated from the same 20-seed runs', async () => {
+  it('is generated from the same 20-seed runs', HEAVY, async () => {
     const byNight = new Map<string, Summary[]>();
     for (const date of NIGHTS) byNight.set(date, summarise(await rowsFor(date)));
     await expect(resultsMd(byNight)).toMatchFileSnapshot('../../docs/results.md');

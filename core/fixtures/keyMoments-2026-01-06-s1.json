@@ -46,7 +46,7 @@
       "kind": "report_same",
       "moment": "repeat",
       "title": "A repeat report is counted once",
-      "why": "Same category, count and elderly flag, close to the first report and within 30 min: the same person. They get one bed and one seat, not two."
+      "why": "Same category, count and elderly flag, the same injured / intoxicated / no-blanket flags, within 75 m of that person's earlier reports and within 30 min of the latest one: the same person. They get one bed and one seat, not two."
     },
     {
       "eventId": "replay-2026-01-06-s1:e58",
@@ -144,7 +144,7 @@
       "kind": "report_same",
       "moment": "repeat",
       "title": "A repeat report is counted once",
-      "why": "Same category, count and elderly flag, close to the first report and within 30 min: the same person. They get one bed and one seat, not two."
+      "why": "Same category, count and elderly flag, the same injured / intoxicated / no-blanket flags, within 75 m of that person's earlier reports and within 30 min of the latest one: the same person. They get one bed and one seat, not two."
     },
     {
       "eventId": "replay-2026-01-06-s1:e46",
