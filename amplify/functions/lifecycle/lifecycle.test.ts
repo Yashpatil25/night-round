@@ -6,7 +6,11 @@ import { after, test } from 'node:test';
 import { DescribeTableCommand, DynamoDBClient, ListTagsOfResourceCommand } from '@aws-sdk/client-dynamodb';
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { DescribeExecutionCommand, SFNClient, StartExecutionCommand } from '@aws-sdk/client-sfn';
+import { Stack } from 'aws-cdk-lib';
+import { Function as LambdaFn } from 'aws-cdk-lib/aws-lambda';
+import { StateGraph } from 'aws-cdk-lib/aws-stepfunctions';
 import { schema } from '../../data/resource';
+import { caseLifecycleChain, RED_TRIES } from './machine';
 import { pickVan } from '../mutations/pick-van';
 import { CHANGE, plan } from './handler';
 
@@ -43,6 +47,37 @@ test('pickVan: nearest idle van with enough free seats; else the nearest idle; n
   assert.equal(pickVan(spot, [v('near-full', 1, 'idle', 6, 3), v('far-room', 3)])?.id, 'far-room', 'enough seats beats distance');
   assert.equal(pickVan(spot, [v('a', 1, 'idle', 6, 4), v('b', 2, 'idle', 6, 5)])?.id, 'a', 'none has room: the nearest');
   assert.equal(pickVan(spot, [v('x', 1, 'blocked'), v('y', 1, 'offered'), v('z', 1, 'toShelter')]), undefined);
+});
+
+test('red path: no free van → red, retried every redRetry, then left with the operator (the real ASL, Offer stubbed to NO_VAN)', () => {
+  const stack = new Stack();
+  const chain = caseLifecycleChain(stack, LambdaFn.fromFunctionArn(stack, 'Fn', 'arn:aws:lambda:ap-southeast-2:123456789012:function:x'));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type J = any;
+  const asl = new StateGraph(chain.startState, 'test').toGraphJson() as { StartAt: string; States: Record<string, J> };
+  const at = (o: J, p: string) => p.slice(2).split('.').reduce((x, k) => x?.[k], o); // JSONPath '$.a.b' only
+  const stub: Record<string, unknown> = { Plan: plan(60, 1 / 60), Offer: { result: 'NO_VAN' } };
+  // A walker for just the ASL this path uses: Task (ResultPath), Pass (Parameters, States.MathAdd), Choice, Wait, Succeed.
+  let name = asl.StartAt, data: J = { spotId: 'S', timeScale: 1 / 60 };
+  const path: string[] = [];
+  for (let i = 0; i < 100 && asl.States[name].Type !== 'Succeed'; i++) {
+    const s = asl.States[name];
+    path.push(name);
+    if (s.Type === 'Task') data = { ...data, [s.ResultPath.slice(2)]: stub[name] };
+    if (s.Type === 'Pass') data = Object.fromEntries(Object.entries(s.Parameters as Record<string, string>).map(([k, v]) => {
+      if (!k.endsWith('.$')) return [k, v];
+      const add = v.match(/^States\.MathAdd\((\$[^,]+), *(-?\d+)\)$/);
+      return [k.slice(0, -2), add ? at(data, add[1]) + Number(add[2]) : at(data, v)];
+    }));
+    name = s.Type !== 'Choice' ? s.Next : s.Choices.find((c: J) => 'StringEquals' in c
+      ? at(data, c.Variable) === c.StringEquals : at(data, c.Variable) >= c.NumericGreaterThanEquals)?.Next ?? s.Default;
+  }
+  assert.equal(name, 'LeftWithOperator');
+  assert.equal(path.filter((n) => n === 'Offer').length, RED_TRIES, 'one offer attempt per red try');
+  assert.equal(path.filter((n) => n === 'RedRetryWait').length, RED_TRIES - 1);
+  assert.equal(data.redTries, RED_TRIES);
+  assert.equal(asl.States.RedRetryWait.SecondsPath, '$.t.redRetry', 'retry wait comes from plan, already × timeScale');
+  assert.ok(!path.includes('Remind') && !path.includes('Reassign'), 'no van was offered, so nothing to escalate');
 });
 
 // ---- Integration (yashdev only)
