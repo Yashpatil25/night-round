@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isPublicCaller, reporterStatus, reportWrites, toReport } from './handler';
+import { schema } from '../../data/resource';
+import { handler, isPublicCaller, receipt, reporterStatus, reportWrites, toReport } from './handler';
 
 const now = new Date('2026-12-18T18:10:00.000Z'); // 23:40 IST
 const ok = { lat: 28.6507, lng: 77.2334, place: '  Jama Masjid gate 1 ', category: 'woman', count: 1,
@@ -60,4 +61,29 @@ test('isPublicCaller: only a Cognito user (with a sub) is not capped; API key an
   assert.equal(isPublicCaller(undefined), true);
   assert.equal(isPublicCaller({ userArn: 'arn:aws:sts::1:assumed-role/r/s' }), true);
   assert.equal(isPublicCaller({ sub: 'abc', claims: {} } as never), false);
+});
+
+test('the public API key can never read a spot: no API-key operation returns a type that reaches spot, van, event or report fields', () => {
+  const sdl = schema.transform().schema;
+  const types = new Map<string, string[]>(); // type → the named types its fields use
+  for (const [, name, body] of sdl.matchAll(/(?:type|input) (\w+)[^{]*\{([^}]*)\}/g)) {
+    types.set(name!, [...body!.matchAll(/:\s*\[?(\w+)/g)].map((m) => m[1]!));
+  }
+  const publicOps = sdl.split('\n').filter((l) => /provider: apiKey/.test(l)).map((l) => /^\s*(\w+)\([^)]*\)\s*:\s*\[?(\w+)/.exec(l)).filter(Boolean);
+  const names = publicOps.map((m) => m![1]);
+  for (const op of ['submitReport', 'getStatus', 'simulateNight', 'compareNights']) assert.ok(names.includes(op), `${op} should be public`);
+  const seen = new Set<string>();
+  const walk = (t: string) => { if (seen.has(t)) return; seen.add(t); for (const u of types.get(t) ?? []) walk(u); };
+  for (const m of publicOps) walk(m![2]!);
+  for (const secret of ['Change', 'SpotRow', 'Spot', 'Group', 'Risk', 'VanRow', 'EventRow', 'Report']) assert.ok(!seen.has(secret), `public API reaches ${secret}`);
+  const fields = /type ReportReceipt[^{]*\{([^}]*)\}/.exec(sdl)![1]!.split('\n').map((l) => l.trim().split(':')[0]).filter(Boolean);
+  assert.deepEqual(fields.sort(), ['code', 'ok', 'statusLine', 'statusToken']);
+});
+
+test('receipt: statusToken and statusLine only', () => {
+  assert.deepEqual(Object.keys(receipt('tok', 'Reported. Finding a van and a bed.')).sort(), ['code', 'ok', 'statusLine', 'statusToken']);
+});
+
+test('reportChange is for the backend only', async () => {
+  await assert.rejects(handler({ fieldName: 'reportChange', arguments: { spotId: 's' }, identity: null }), /backend only/);
 });

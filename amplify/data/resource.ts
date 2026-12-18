@@ -158,7 +158,6 @@ export const schema = a.schema({
     van: a.ref('VanRow'),
     shelters: a.ref('ShelterRow').required().array(),
     event: a.ref('EventRow'),
-    statusToken: a.string(), // submitReport only: the reporter's link to their status line
   }),
 
   acceptOffer: a
@@ -207,6 +206,14 @@ export const schema = a.schema({
     .authorization((allow) => [allow.group('step-functions-only')]),
 
   // A notice on the desk's event log from the dispatcher Lambda (e.g. "Temperature unavailable: assuming 5°C"). IAM only.
+  // Not for the app: the mutations Lambda calls it after submitReport's write, so onChange pushes the report's Change.
+  reportChange: a
+    .mutation()
+    .arguments({ spotId: a.id().required(), eventId: a.id().required() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.group('step-functions-only')]),
+
   deskNotice: a
     .mutation()
     .arguments({ night: a.string().required(), text: a.string().required() })
@@ -272,13 +279,15 @@ export const schema = a.schema({
     .handler(a.handler.function(simulate))
     .authorization((allow) => [allow.publicApiKey(), allow.groups(['desk', 'van'])]),
 
-  // A report from /report (public API key, capped per IST day) or the desk (phone calls). Returns a Change with the
-  // reporter's statusToken; onChange pushes the new or merged spot to /desk.
+  // A report from /report (public API key, capped per IST day) or the desk (phone calls). The caller gets only a receipt:
+  // returning the spot (location, groups, risk) would let anyone probe coordinates for vulnerable people. The full
+  // Change reaches /desk through reportChange (backend only) → onChange.
+  ReportReceipt: a.customType({ ok: a.boolean().required(), code: a.string().required(), statusToken: a.string(), statusLine: a.string() }),
   submitReport: a
     .mutation()
     .arguments({ lat: a.float().required(), lng: a.float().required(), place: a.string().required(), category: a.ref('Category').required(),
       count: a.integer().required(), flags: a.ref('ReportFlags').required(), note: a.string() })
-    .returns(a.ref('Change'))
+    .returns(a.ref('ReportReceipt'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.publicApiKey(), allow.groups(['desk'])]),
 
@@ -293,10 +302,10 @@ export const schema = a.schema({
 
   onChange: a
     .subscription()
-    .for([a.ref('submitReport'), a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
+    .for([a.ref('reportChange'), a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
     .handler(a.handler.custom({ entry: './onChange.js' }))
     .authorization((allow) => [allow.groups(['desk', 'van'])]),
-}).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate'])]);
+}).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate']), allow.resource(mutations).to(['mutate'])]);
 
 export type Schema = ClientSchema<typeof schema>;
 

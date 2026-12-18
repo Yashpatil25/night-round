@@ -118,8 +118,8 @@ for (const [model, status] of [['Spot', 'open'], ['Van', 'idle']] as const) {
   }));
 }
 
-// caseStep / dispatchSpot / deskNotice accept only these two roles (checked in the mutations Lambda, on top of the schema rule).
-backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn].map((fn) => fn.role!.roleName).join(','));
+// caseStep / dispatchSpot / deskNotice / reportChange accept only these roles (checked in the mutations Lambda, on top of the schema rule).
+backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn, backend.mutations.resources.lambda].map((fn) => fn.role!.roleName).join(','));
 
 // A new report (submitReport): re-dispatch, so a person merged into an existing spot gets a bed hold too.
 tables.Report.grantStreamRead(dispatchFn).applyBefore(new EventSourceMapping(sfStack, 'DispatchOnReport', {

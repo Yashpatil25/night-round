@@ -5,6 +5,7 @@ import { SendTaskSuccessCommand, SFNClient } from '@aws-sdk/client-sfn';
 import { addReport, type MergeResult } from '../../../core/src/merge';
 import type { NightState } from '../../../core/src/state';
 import type { Category, Report } from '../../../shared/types';
+import { appsync, CHANGE } from '../lifecycle/handler';
 import { planHolds, planOutcome, type HoldGroup, type ShelterBeds } from './beds';
 
 // Every write is a DynamoDB transaction with conditions, so concurrent callers can't break the rules:
@@ -23,7 +24,10 @@ const T = {
 };
 
 type Item = Record<string, unknown>;
-export type Change = { ok: boolean; code: string; spot?: Item; van?: Item; shelters?: Item[]; event?: Item; statusToken?: string };
+export type Change = { ok: boolean; code: string; spot?: Item; van?: Item; shelters?: Item[]; event?: Item };
+/** submitReport's whole answer, public or desk: never the spot, its place, groups or risk. */
+export type ReportReceipt = { ok: boolean; code: string; statusToken?: string; statusLine?: string };
+export const receipt = (statusToken: string, statusLine: string): ReportReceipt => ({ ok: true, code: 'OK', statusToken, statusLine });
 const fail = (code: string): Change => ({ ok: false, code });
 
 type Outcome = 'inside' | 'refused' | 'hospital' | 'not_found';
@@ -528,7 +532,25 @@ async function takeReportSlot(now: Date): Promise<boolean> {
   }
 }
 
-export async function submitReport(args: Record<string, unknown>, isPublic: boolean): Promise<Change> {
+const REPORT_CHANGE = `mutation ReportChange($spotId: ID!, $eventId: ID!) { reportChange(spotId: $spotId, eventId: $eventId) { ${CHANGE} } }`;
+
+/** Pushes the report's Change to onChange as this Lambda's IAM role. A failed push only delays /desk (the dispatcher's
+ *  dispatchSpot pushes the spot again, and a reload reads it), so it never fails the reporter's write. */
+async function publishReport(spotId: string, eventId: string): Promise<void> {
+  try {
+    await (await appsync()).graphql({ query: REPORT_CHANGE, variables: { spotId, eventId } });
+  } catch (e) {
+    console.error('reportChange push failed', spotId, eventId, e);
+  }
+}
+
+/** Backend only: the Change for a report already written (the spot, its shelters and the report event). */
+export async function reportChange(spotId: string, eventId: string): Promise<Change> {
+  const event = await get(T.event, eventId);
+  return event && event.spotId === spotId ? changed(event, { spotId }) : fail('NOT_FOUND');
+}
+
+export async function submitReport(args: Record<string, unknown>, isPublic: boolean): Promise<ReportReceipt> {
   const now = new Date();
   const report = toReport(args, now, crypto.randomUUID(), randomBytes(16).toString('base64url'));
   if (isPublic && !(await takeReportSlot(now))) return fail('DAILY_LIMIT');
@@ -540,7 +562,10 @@ export async function submitReport(args: Record<string, unknown>, isPublic: bool
     const t = now.toISOString();
     const event = newEvent(report.night, t, 'report', SUBMIT, REPORT_TEXT[r.merged](report.place, people), { spotId: r.spotId });
     const before = spots.find((x) => x.id === r.spotId);
-    if ((await transact(reportWrites({ before, spot, report, event, t }))) === 'ok') return { ...(await changed(event, { spotId: r.spotId })), statusToken: report.statusToken };
+    if ((await transact(reportWrites({ before, spot, report, event, t }))) === 'ok') {
+      await publishReport(r.spotId, event.id as string);
+      return receipt(report.statusToken, spot.statusLine as string);
+    }
   }
   return fail('CONFLICT');
 }
@@ -573,7 +598,7 @@ type Identity = { userArn?: string; cognitoIdentityPoolId?: string | null; cogni
 // Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName), and identity is $ctx.identity.
 type AmplifyEvent = { fieldName: string; arguments: Args; identity?: Identity };
 
-const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice']);
+const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice', 'reportChange']);
 /**
  * Defence in depth for the IAM-only mutations: the empty step-functions-only group must never be the only guard, and
  * Amplify's IAM rule lets in any IAM caller in the account. Only the lifecycle and dispatch Lambdas' own roles pass
@@ -584,7 +609,7 @@ export function fromBackend(id: Identity, roles = (process.env.BACKEND_ROLES ?? 
   return !!role && roles.includes(role) && !id!.cognitoIdentityPoolId && !id!.cognitoIdentityId && id!.claims === undefined;
 }
 
-export const handler = async (event: AmplifyEvent): Promise<Change | ReporterStatus | null> => {
+export const handler = async (event: AmplifyEvent): Promise<Change | ReportReceipt | ReporterStatus | null> => {
   if (BACKEND_ONLY.has(event.fieldName) && !fromBackend(event.identity)) throw new Error(`Unauthorized: ${event.fieldName} is for the backend only`);
   const a = event.arguments;
   switch (event.fieldName) {
@@ -595,6 +620,7 @@ export const handler = async (event: AmplifyEvent): Promise<Change | ReporterSta
     case 'caseStep': return caseStep(a.spotId!, a.step!, a.taskToken ?? undefined);
     case 'deskNotice': return deskNotice(a.night!, a.text!);
     case 'submitReport': return submitReport(a as Record<string, unknown>, isPublicCaller(event.identity));
+    case 'reportChange': return reportChange(a.spotId!, (a as { eventId?: string }).eventId!);
     case 'getStatus': return getStatus((a as { token?: string }).token!);
     case 'dispatchSpot': return dispatchSpot(a.spotId!, (typeof a.plan === 'string' ? JSON.parse(a.plan) : a.plan) as DispatchPlan); // AWSJSON: string or parsed
     default: throw new Error(`Unknown field ${event.fieldName}`);
