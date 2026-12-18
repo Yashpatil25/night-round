@@ -118,9 +118,12 @@ type ReplayRun {
 }
 ```
 - `date`: one of the fixed nights (`2026-01-06`, `2026-01-08`, `2026-01-12`); `seed`: 1–20; `timeScale`: 1/120–1, default 1/60 (22:00–04:00 plays in 6 minutes).
-- Sends that night's seeded synthetic reports (`/core` `generateNight`) **through the same path as `submitReport`**, each at its scaled time, so `/desk` sees them arrive live. Every row is `synthetic: true`. Resets vans `van-A`, `van-B`, `van-C` to idle at their start points and replays the scripted moments (Van B goes silent at 23:25). The dispatcher uses that night's archived temperatures.
+- Sends that night's seeded synthetic reports (`/core` `generateNight`) **through the same path as `submitReport`**, each at its scaled time, so `/desk` sees them arrive live. Every row is `synthetic: true`. The dispatcher uses that night's archived hourly temperatures.
+- **Replay clock:** every timestamp written for the run's night (reports, events, `offeredAt`) is that night's own time: 22:00 at the start, running 1/`timeScale` times faster than real time. So the 30-min merge window, risk waits and `listEventByNightAndT` order read as on the real night, and the lifecycle's waits (real seconds × `timeScale`) match it.
+- **Starts clean:** vans `van-A`, `van-B`, `van-C` idle at their start points, and **every shelter's `held` and `checkedIn` back to 0** (shelter counts are shared by all nights; while a replay runs, real reports share its vans and beds).
+- **Crews:** scripted stand-ins accept each offer after 1 replay-minute and report `inside` 15 replay-minutes after accepting (no pickup count until `recordPickup` lands). Van B is silent 23:25–00:10, so the real ladder plays out: amber, reassignment, blocked, then "I'm available". A signed-in van or desk user can still act first.
 - Each run gets a new `night` key, so a second run never mixes with an earlier one. Old runs' rows stay (filtered out by `night`).
-- `stopReplay` stops sending reports and stops the run's open case executions; rows stay for the desk to read.
+- `stopReplay` stops sending reports and stops the run's open case executions; rows stay for the desk to read. At 04:00 replay time the run ends by itself the same way.
 - **Codes:** `OK` · `ALREADY_RUNNING` (one replay at a time: `stopReplay` first) · `BAD_NIGHT` (date or seed not in the fixed set; timeScale out of range) · `NOT_RUNNING` (`stopReplay` with nothing running).
 - **Cost:** a full run is a few hundred Step Functions transitions (the free tier is 4,000 a month): run full replays sparingly; `/replay` (simulateNight) is the cheap path.
 - **Auth:** `desk` group.
