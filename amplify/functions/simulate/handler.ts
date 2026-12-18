@@ -45,7 +45,12 @@ export const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600e3).toISOStr
 const EDITED_TTL_S = 24 * 3600; // results for interactive edits expire after a day; the fixed set never does
 const MAX_TIMELINE_BYTES = 350_000; // gzip; DynamoDB items max out at 400 KB
 
+/** Real DUSIB shelters only (NS codes). Test rows (e.g. a sandbox ladder test's shelter) never reach a replay or its cache key. */
+export const DUSIB_ID = /^NS\d+$/;
+
 export function makeHandler(deps: Deps) {
+  const realShelters = async () => (await deps.shelters()).filter((s) => DUSIB_ID.test(s.id));
+
   // Counted before the run starts, so a run that fails still uses its slot.
   async function allowRun(caller: Caller) {
     if (caller.kind === 'public' && !(await deps.takeRun(istDay(deps.now()), PUBLIC_RUNS_PER_DAY))) fail(DAILY_LIMIT);
@@ -64,7 +69,7 @@ export function makeHandler(deps: Deps) {
   async function simulateNight(args: Record<string, unknown>, caller: Caller): Promise<SimResult> {
     const date = checkNight(args.date), seed = checkSeed(args.seed), strategy = checkStrategy(args.strategy);
     const edits = checkEdits(args.edits);
-    const shelters = await deps.shelters();
+    const shelters = await realShelters();
     const key = cacheKey(deps.engine.version, shelterHash(shelters), date, seed, strategy, edits);
     const hit = (await deps.cache.get([key], true)).get(key);
     const value = hit?.timeline
@@ -78,7 +83,7 @@ export function makeHandler(deps: Deps) {
     const raw = args.seeds ?? [...SEEDS];
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > SEEDS.length) throw new Error(`seeds must list 1 to ${SEEDS.length} seeds`);
     const seeds = [...new Set(raw.map(checkSeed))].sort((a, b) => a - b);
-    const shelters = await deps.shelters();
+    const shelters = await realShelters();
     const sh = shelterHash(shelters);
     const keyOf = (seed: number, s: Strategy) => cacheKey(deps.engine.version, sh, date, seed, s, []);
     const hits = await deps.cache.get(seeds.flatMap((seed) => STRATEGIES.map((s) => keyOf(seed, s))), false);
