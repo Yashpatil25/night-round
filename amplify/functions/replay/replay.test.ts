@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateNight } from '../../../core/src/generate';
 import { FIXED_NIGHTS } from '../simulate/contract';
-import { ACCEPT_AFTER_MIN, badStart, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, replayReport, silentAt } from './handler';
+import { ACCEPT_AFTER_MIN, badStart, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, replayReport, silentAt, TICK_MS } from './handler';
+import { plan } from '../lifecycle/handler';
 import { archivedTempC, clockMs, NIGHT_MIN, nightStartOf, running, timeFor, timeScaleFor, type ReplayRun } from './run';
 
 const startedAt = '2026-12-18T15:00:00.000Z';
@@ -83,7 +84,7 @@ test('script: Van B is silent from 23:25 until it is available again at 00:10', 
   assert.equal(silentAt(script, 'van-A', at('23:30')), false);
 });
 
-test('crewMoves: accept after a minute, inside after the drive; a silent van does nothing', () => {
+test('crewMoves: accept after a minute, inside after the drive; a silent van accepts nothing but finishes its job', () => {
   const now = Date.parse('2026-01-06T18:00:00Z');
   const ago = (min: number) => new Date(now - min * 60e3).toISOString();
   const spots = new Map([
@@ -102,6 +103,19 @@ test('crewMoves: accept after a minute, inside after the drive; a silent van doe
     { kind: 'inside', spotId: 's3', vanId: 'van-C' },
   ]);
   assert.deepEqual(crewMoves(vans, spots, now, () => false).map((m) => m.vanId), ['van-A', 'van-B', 'van-C']);
+  assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-C').map((m) => m.vanId), ['van-A', 'van-B', 'van-C'], 'silent van-C still reports inside');
+});
+
+test('crewMoves: a blocked van the script did not silence is recovered (stand-in "I\'m available"); a silenced one is not', () => {
+  const vans = [{ id: 'van-A', status: 'blocked' }, { id: 'van-B', status: 'blocked' }, { id: 'van-C', status: 'idle' }];
+  assert.deepEqual(crewMoves(vans, new Map(), 0, (id) => id === 'van-B'), [{ kind: 'recover', vanId: 'van-A' }]);
+  assert.deepEqual(crewMoves(vans, new Map(), 0, () => true), []);
+});
+
+test('feeder tick: a crew sees an offer and accepts it before amber, at the fastest replay scale', () => {
+  const amberS = plan(0, 1 / 120).offer; // 2 s at 1/120 (Step Functions rounds to whole seconds)
+  // Worst case: the offer lands just after a scan, so the accept goes out ACCEPT_AFTER_MIN + one tick later (+ the tick's own work).
+  assert.ok((ACCEPT_AFTER_MIN * 60 / 120) + TICK_MS / 1000 <= amberS / 2, `accept by ${ACCEPT_AFTER_MIN * 0.5 + TICK_MS / 1000} s vs amber at ${amberS} s`);
 });
 
 test('startReplay / stopReplay: demo (judge) accounts are refused before anything is read or written', async () => {

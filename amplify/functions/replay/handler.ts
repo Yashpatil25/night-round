@@ -20,7 +20,9 @@ export type RunResult = Partial<ReplayRun> & { ok: boolean; code: string; stoppe
 
 /** startReplay / stopReplay from a demo (judge) account: refused (a replay resets every shelter's counts, and a judge must not end the team's run). Judges use /replay. */
 export const DEMO_NOT_ALLOWED = 'DEMO_NOT_ALLOWED';
-export const TICK_MS = 2000; // real time between feeder ticks (2 replay-min at 1/60)
+// Real time between feeder ticks, as a loop in the running feeder (no extra invocations or transitions). At 1/120 the
+// ladder's amber comes 2 s after an offer (reassignment 1 s later), so the crews must look at least every 0.5 s.
+export const TICK_MS = 500;
 export const ACCEPT_AFTER_MIN = 1; // replay minutes before a crew accepts an offer
 // shortcut: a fixed drive + handover time, no route; the crew records `inside` without a pickup count until recordPickup lands.
 export const INSIDE_AFTER_MIN = 15;
@@ -49,19 +51,22 @@ export function silentAt(script: readonly ScriptEvent[], vanId: string, ms: numb
   return silent;
 }
 
-export type CrewMove = { kind: 'accept' | 'inside'; spotId: string; vanId: string };
+export type CrewMove = { kind: 'accept' | 'inside'; spotId: string; vanId: string } | { kind: 'recover'; vanId: string };
 /**
  * The crews of a Live replay: accept an offer after ACCEPT_AFTER_MIN, report `inside` INSIDE_AFTER_MIN after
- * accepting. A silent van does nothing, so the real escalation ladder (amber, reassign, blocked) plays out.
+ * accepting. A silent van accepts no new offer (as in /core) but finishes the job it has, so the real escalation
+ * ladder (amber, reassign, blocked) plays out on its next offer. 'recover': a van blocked while the script did NOT
+ * silence it (a false escalation) gets "I'm available" from its stand-in crew; the feeder logs each one.
  */
 export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, silent: (vanId: string) => boolean): CrewMove[] {
   const out: CrewMove[] = [];
   for (const v of vans) {
     const vanId = v.id as string;
+    if (v.status === 'blocked') { if (!silent(vanId)) out.push({ kind: 'recover', vanId }); continue; }
     const spot = typeof v.spotId === 'string' ? spots.get(v.spotId) : undefined;
-    if (!spot || silent(vanId)) continue;
+    if (!spot) continue;
     const since = (iso: unknown) => (typeof iso === 'string' ? (ms - Date.parse(iso)) / 60e3 : -Infinity);
-    if (v.status === 'offered' && spot.status === 'offered' && spot.vanId === vanId && since(spot.offeredAt) >= ACCEPT_AFTER_MIN) {
+    if (v.status === 'offered' && spot.status === 'offered' && spot.vanId === vanId && !silent(vanId) && since(spot.offeredAt) >= ACCEPT_AFTER_MIN) {
       out.push({ kind: 'accept', spotId: spot.id as string, vanId });
     } else if (v.status === 'toSpot' && spot.status === 'assigned' && spot.vanId === vanId && since(spot.acceptedAt) >= INSIDE_AFTER_MIN) {
       out.push({ kind: 'inside', spotId: spot.id as string, vanId });
@@ -167,6 +172,7 @@ export async function getReplay(): Promise<RunResult | null> {
 const ACCEPT = `mutation A($spotId: ID!, $vanId: ID!) { acceptOffer(spotId: $spotId, vanId: $vanId) { ${CHANGE} } }`;
 const INSIDE = `mutation O($spotId: ID!) { recordOutcome(spotId: $spotId, outcome: inside) { ${CHANGE} } }`;
 const VAN_AVAILABLE = `mutation V($vanId: ID!) { vanAvailable(vanId: $vanId) { ${CHANGE} } }`;
+const DESK_NOTICE = `mutation N($night: String!, $text: String!) { deskNotice(night: $night, text: $text) { ${CHANGE} } }`;
 
 /** The feeder: until the night ends or the run stops, send due reports, play the script and the crews. */
 export async function feed(night: string): Promise<void> {
@@ -180,6 +186,7 @@ export async function feed(night: string): Promise<void> {
   let sent = run.sent ?? 0, scriptSent = run.scriptSent ?? 0;
 
   while (true) {
+    const tickStart = Date.now();
     run = await getRun();
     const step = feedStep(run, night, Date.now());
     if (step === 'exit') return;
@@ -204,16 +211,22 @@ export async function feed(night: string): Promise<void> {
       scan(T.van).then((vs) => vs.filter((v) => run!.vans.includes(v.id as string))),
       scan(T.spot, { expr: 'night = :n', values: { ':n': night } }),
     ]);
-    for (const m of crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms))) {
-      const q = m.kind === 'accept' ? { query: ACCEPT, variables: { spotId: m.spotId, vanId: m.vanId } } : { query: INSIDE, variables: { spotId: m.spotId } };
-      await gql.graphql(q).catch((x) => console.warn(m.kind, m.spotId, JSON.stringify(x).slice(0, 300)));
-    }
+    await Promise.all(crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms)).map(async (m) => {
+      const fail = (x: unknown) => console.warn(m.kind, m.vanId, JSON.stringify(x).slice(0, 300));
+      if (m.kind === 'recover') { // visible on the desk and in the logs: a working van was escalated (should not happen)
+        console.warn('stand-in recovery', m.vanId);
+        await gql.graphql({ query: DESK_NOTICE, variables: { night, text: `Stand-in recovery: ${m.vanId} was blocked though the script didn't silence it; its stand-in crew tapped "I'm available".` } }).catch(fail);
+        await gql.graphql({ query: VAN_AVAILABLE, variables: { vanId: m.vanId } }).catch(fail);
+      } else {
+        await gql.graphql(m.kind === 'accept' ? { query: ACCEPT, variables: { spotId: m.spotId, vanId: m.vanId } } : { query: INSIDE, variables: { spotId: m.spotId } }).catch(fail);
+      }
+    }));
 
     if (Date.now() - began > 840e3) { // close to the 15-min limit: hand over to a fresh invocation
       await lambda.send(new InvokeCommand({ FunctionName: process.env.AWS_LAMBDA_FUNCTION_NAME, InvocationType: 'Event', Payload: JSON.stringify({ feed: night }) }));
       return;
     }
-    await new Promise((r) => setTimeout(r, TICK_MS));
+    await new Promise((r) => setTimeout(r, Math.max(0, TICK_MS - (Date.now() - tickStart))));
   }
 }
 
