@@ -17,6 +17,7 @@ export { holdBeds, crewCount, estimatedFree, fits } from './holds';
 export {
   generateNight,
   mergeAudit,
+  nightSeed,
   replayNight,
   seededRandom,
   nightTime,

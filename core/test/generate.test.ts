@@ -6,6 +6,7 @@ import {
   HOTSPOTS,
   LAST_REPORT_MIN,
   mergeAudit,
+  nightSeed,
   nightTime,
   REFERENCE_NIGHT,
   replayNight,
@@ -222,6 +223,15 @@ describe('generateNight: scripted moments on the reference night (§5, §9, §16
   it('one scripted person will refuse; the scripted night has no wrong or missed merges', () => {
     expect(g.truth.filter((p) => p.refuses).map((p) => p.scripted)).toEqual(['lg-refusal']);
     expect(mergeAudit(s, g.truth)).toEqual({ wrongMerges: 0, missedMerges: 0 });
+  });
+});
+
+describe('each night has its own reports', () => {
+  it('other nights mix the date into the seed; the reference night keeps the plain seed', () => {
+    const where = (date: string) => generateNight(4, { date }).reports.map((r) => `${r.t.slice(11, 16)} ${r.lat},${r.lng} ${r.category}`);
+    expect(where('2026-01-08')).not.toEqual(where('2026-01-12'));
+    expect(generateNight(4, { date: '2026-01-08' })).toEqual(generateNight(4, { date: '2026-01-08' }));
+    expect(nightSeed(4, '2026-01-08')).not.toBe(nightSeed(4, '2026-01-12'));
   });
 });
 
