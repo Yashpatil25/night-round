@@ -82,7 +82,7 @@ function walk(stub: (state: string, nth: number) => J | 'timeout' | 'fail') {
 
 test('no free van: red after the queue timeout, then offered the moment the dispatcher has a van (no polling)', () => {
   const { path, end } = walk((st) => (st === 'Queue' ? 'timeout' : st === 'Red' ? { result: 'OFFERED' } : { result: 'accepted' }));
-  assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Red', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome']);
+  assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Red', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome', 'OthersWaiting?']);
   assert.equal(end, 'Done');
 });
 
@@ -96,20 +96,28 @@ test('silent van: amber, reassigned, queued again, the next van accepts', () => 
   const { path, end } = walk((st, nth) =>
     st === 'Queue' ? { result: 'OFFERED' } : st === 'AwaitAccept' && nth === 1 ? 'timeout' : st === 'Remind' ? 'timeout' : st === 'Reassign' ? { code: 'OK' } : { result: 'accepted' });
   assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Remind', 'Reassign', 'Reassigned?',
-    'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome']);
+    'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome', 'OthersWaiting?']);
   assert.equal(end, 'Done');
 });
 
 test('offer gone while waiting for the crew (spot open again): back to Plan and the queue, not AwaitOutcome → ALREADY_DONE', () => {
   const { path, end } = walk((st, nth) =>
     st === 'Queue' ? { result: 'OFFERED' } : st === 'AwaitAccept' && nth === 1 ? { result: 'NOT_OPEN' } : { result: 'accepted' });
-  assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome']);
+  assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome', 'OthersWaiting?']);
+  assert.equal(end, 'Done');
+});
+
+test('outcome reopened the spot for people still without a bed: back to Plan and the queue, not Done', () => {
+  const { path, end } = walk((st, nth) =>
+    st === 'Queue' ? { result: 'OFFERED' } : st === 'AwaitOutcome' && nth === 1 ? { result: 'REOPENED' } : { result: 'accepted' });
+  assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome', 'OthersWaiting?',
+    'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome', 'OthersWaiting?']);
   assert.equal(end, 'Done');
 });
 
 test('a step that throws (e.g. conflicts that never settle) sends the case back to Plan, at most 3 times, then fails visibly', () => {
   const once = walk((st, nth) => (st === 'AwaitAccept' && nth === 1 ? 'fail' : st === 'Queue' ? { result: 'OFFERED' } : { result: 'accepted' }));
-  assert.deepEqual(once.path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'StepFailed', 'TryAgain?', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome']);
+  assert.deepEqual(once.path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'StepFailed', 'TryAgain?', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome', 'OthersWaiting?']);
   assert.equal(once.end, 'Done');
 
   const always = walk((st) => (st === 'Queue' ? 'fail' : {}));

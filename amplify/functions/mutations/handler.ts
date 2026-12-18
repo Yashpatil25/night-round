@@ -76,6 +76,14 @@ async function changed(event: Item, ids: { spotId?: string; vanId?: string; shel
   return { ok: true, code: 'OK', spot, van, shelters, event };
 }
 
+/**
+ * The groups a van takes: /core offers a van only for groups with all their beds held; the rest stay at the spot with
+ * red_no_bed until a bed frees up (never sent to a shelter that can't take them).
+ * shortcut: assumes counts don't change after the offer; recordPickup (crew count) must keep this rule when it lands.
+ */
+const rides = (g: Group) => g.heldBeds >= g.count;
+const noBedLeft = (groups: Group[]) => groups.some((g) => !rides(g));
+
 // shortcut: any signed-in `van` user may act for any van; map Cognito users to van ids before production.
 export async function acceptOffer(spotId: string, vanId: string, byPhone: boolean): Promise<Change> {
   const spot = await get(T.spot, spotId);
@@ -91,9 +99,11 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
         TableName: T.spot,
         Key: { id: spotId },
         ConditionExpression: '#s = :offered AND vanId = :van',
-        UpdateExpression: 'SET #s = :assigned, alert = :none, statusLine = :line, version = version + :one, updatedAt = :t',
+        UpdateExpression: 'SET #s = :assigned, alert = :alert, statusLine = :line, version = version + :one, updatedAt = :t',
         ExpressionAttributeNames: S,
-        ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':assigned': 'assigned', ':none': 'none', ':line': `Van ${vanId} is on the way.`, ':one': 1, ':t': t },
+        // Groups can't change while offered (holds change only on open spots), so the ones read above are current.
+        ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':assigned': 'assigned', ':alert': noBedLeft(spot.groups as Group[]) ? 'red_no_bed' : 'none',
+          ':line': `Van ${vanId} is on the way.`, ':one': 1, ':t': t },
       },
     },
     {
@@ -147,6 +157,25 @@ function statusLine(outcome: Outcome, groups: Group[]): string {
   return "They're inside.";
 }
 
+/**
+ * The spot's update for an outcome. Only the groups the van took are closed. If others at the spot are still waiting for
+ * a bed (a partial offer), the spot opens again for them (red_no_bed, no van) instead of closing: a case is never dropped.
+ * Pure, for the unit test.
+ */
+export function spotOutcomeUpdate(version: number, groups: Group[], outcome: Outcome, t: string) {
+  const left = groups.filter((g) => !rides(g));
+  const reopen = left.length > 0 && left.length < groups.length;
+  const closed = reopen ? groups.filter(rides) : groups; // no group with beds: an old or odd row, close it all as before
+  const line = statusLine(outcome, closed);
+  const update = reopen
+    ? { UpdateExpression: 'SET #s = :open, alert = :nobed, statusLine = :line, groups = :groups, version = version + :one, updatedAt = :t REMOVE vanId, offeredAt, taskToken',
+        ExpressionAttributeValues: { ':open': 'open', ':nobed': 'red_no_bed', ':line': `${line} Still finding a bed for the others here.`, ':groups': left } }
+    : { UpdateExpression: 'SET #s = :status, alert = :none, statusLine = :line, groups = :groups, version = version + :one, updatedAt = :t',
+        ExpressionAttributeValues: { ':status': OUTCOME_STATUS[outcome], ':none': 'none', ':line': line, ':groups': groups.map((g) => ({ ...g, heldBeds: 0 })) } };
+  return { closed, left: reopen ? left : [], line, update: { ConditionExpression: 'version = :v', UpdateExpression: update.UpdateExpression,
+    ExpressionAttributeNames: S, ExpressionAttributeValues: { ':v': version, ...update.ExpressionAttributeValues, ':one': 1, ':t': t } } };
+}
+
 /** Optimistic locking on every row's `version`; if any row changed since we read it, re-read and re-check. */
 export async function recordOutcome(spotId: string, outcome: Outcome, attempts = 5): Promise<Change> {
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -154,32 +183,21 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
     if (!spot) return fail('NOT_FOUND');
     if (spot.status !== 'assigned' && spot.status !== 'picked') return fail('ALREADY_DONE');
 
-    const groups = spot.groups as Group[];
-    const ids = [...new Set(groups.map((g) => g.holdShelterId).filter((x): x is string => !!x))];
+    const t = new Date().toISOString();
+    const o = spotOutcomeUpdate(spot.version as number, spot.groups as Group[], outcome, t);
+    const ids = [...new Set(o.closed.map((g) => g.holdShelterId).filter((x): x is string => !!x))];
     const rows = await getShelters(ids);
     const shelters = new Map(rows.map((r) => [r.id as string, r as ShelterBeds & { version: number }]));
 
-    const plan = planOutcome(groups, shelters, outcome === 'inside');
+    const plan = planOutcome(o.closed, shelters, outcome === 'inside');
     if (plan === 'NO_BED') return fail('NO_BED');
 
-    const t = new Date().toISOString();
     const vanId = spot.vanId as string | undefined;
+    const waiting = o.left.reduce((n, g) => n + g.count, 0);
     const event = newEvent(spot.night as string, t, `outcome_${outcome}`, 'DynamoDB conditional write',
-      `${spot.place}: ${statusLine(outcome, groups)} Bed counts updated with a conditional write.`, { spotId, vanId });
+      `${spot.place}: ${o.line} Bed counts updated with a conditional write.${waiting ? ` ${waiting} more here still need a bed: the case is open again (red_no_bed).` : ''}`, { spotId, vanId });
     const r = await transact([
-      {
-        Update: {
-          TableName: T.spot,
-          Key: { id: spotId },
-          ConditionExpression: 'version = :v',
-          UpdateExpression: 'SET #s = :status, alert = :none, statusLine = :line, groups = :groups, version = version + :one, updatedAt = :t',
-          ExpressionAttributeNames: S,
-          ExpressionAttributeValues: {
-            ':v': spot.version, ':status': OUTCOME_STATUS[outcome], ':none': 'none', ':line': statusLine(outcome, groups),
-            ':groups': groups.map((g) => ({ ...g, heldBeds: 0 })), ':one': 1, ':t': t,
-          },
-        },
-      },
+      { Update: { TableName: T.spot, Key: { id: spotId }, ...o.update } },
       ...plan.map((s) => ({
         Update: {
           TableName: T.shelter,
@@ -204,7 +222,7 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
       { Put: { TableName: T.event, Item: event } },
     ]);
     if (r === 'ok') {
-      await resume(spot.taskToken, outcome);
+      await resume(spot.taskToken, waiting ? 'REOPENED' : outcome); // REOPENED: the lifecycle queues the rest again
       return changed(event, { spotId, vanId, shelterIds: plan.map((s) => s.id) });
     }
   }
@@ -234,9 +252,10 @@ const movedOn = (spot?: Item) =>
  * resumes this token with OFFERED. Nothing polls. If the case already moved on, answer at once.
  * Red only adds the alert and its event; the token wait is the same.
  */
-async function park(spotId: string, token: string | undefined, red: boolean): Promise<Change> {
+async function park(spotId: string, token: string | undefined, wantRed: boolean): Promise<Change> {
   const spot = await get(T.spot, spotId);
   if (spot?.status !== 'open') return fail(movedOn(spot));
+  const red = wantRed && spot.alert !== 'red_no_bed'; // no bed is the real reason: keep that alert, the wait is the same
   const t = new Date().toISOString();
   const event = red ? newEvent(spot.night as string, t, 'red_no_van', SF,
     `${spot.place}: no van can come yet. Call the crew, borrow a van from another zone, or call 112 if the person is injured or not responding. The dispatcher offers the case as soon as a van is free.`, { spotId }) : undefined;
@@ -310,7 +329,8 @@ async function awaitOutcome(spotId: string, token?: string): Promise<Change> {
     return { ok: true, code: 'OK' };
   } catch (e) {
     if ((e as Error).name !== 'ConditionalCheckFailedException') throw e;
-    return fail('ALREADY_DONE');
+    // The outcome came before this task parked: if it reopened the spot for people still waiting, queue them again.
+    return fail((await get(T.spot, spotId))?.status === 'open' ? 'REOPENED' : 'ALREADY_DONE');
   }
 }
 
@@ -358,9 +378,12 @@ export function spotDispatchUpdate(a: { p: DispatchPlan; alert: string; t: strin
   };
 }
 
-/** Only the no-bed bit of the alert is the dispatcher's; amber and red_no_van belong to the lifecycle. An offer clears them. */
+/**
+ * Only the no-bed bit of the alert is the dispatcher's; amber and red_no_van belong to the lifecycle, and an offer clears
+ * them. A partial offer (#23: the van takes the groups with beds) keeps red_no_bed for the groups left at the spot.
+ */
 export const dispatchAlert = (p: DispatchPlan, was: string) =>
-  p.offer ? 'none' : p.alert === 'red_no_bed' ? 'red_no_bed' : was === 'red_no_bed' ? 'none' : was;
+  p.alert === 'red_no_bed' ? 'red_no_bed' : p.offer || was === 'red_no_bed' ? 'none' : was;
 
 /**
  * One spot's dispatch result in one transaction: fresh risk, bed holds (shelter counts), the no-bed alert, the van offer.
@@ -386,8 +409,10 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
     const vanId = p.offer?.vanId;
     const beds = held.filter((s) => s.held > shelters.get(s.id)!.held).map((s) => shelters.get(s.id)!.name ?? s.id);
     const heldText = beds.length ? `Bed held at ${beds.join(', ')} before any van moves. ` : '';
+    const stay = p.groups.filter((g) => !rides(g)).reduce((n, g) => n + g.count, 0);
+    const stayText = stay ? ` ${stay} without a fitting bed stay at the spot (red_no_bed): the operator decides.` : '';
     const event = vanId
-      ? newEvent(night, t, 'offered', DISPATCH, `${heldText}Job offered to van ${vanId} (about ${Math.round(p.offer!.etaMin)} min away): ${spot.place}. Waiting for the crew to accept.`, { spotId, vanId })
+      ? newEvent(night, t, 'offered', DISPATCH, `${heldText}Job offered to van ${vanId} (about ${Math.round(p.offer!.etaMin)} min away): ${spot.place}. Waiting for the crew to accept.${stayText}`, { spotId, vanId })
       : alert === 'red_no_bed' && spot.alert !== 'red_no_bed'
         ? newEvent(night, t, 'red_no_bed', DISPATCH, `${spot.place}: no free bed of the right type in any shelter, so no van is sent. The operator decides.`, { spotId })
         : beds.length ? newEvent(night, t, 'beds_held', DISPATCH, `${heldText}${spot.place} waits for a free van.`, { spotId }) : undefined;

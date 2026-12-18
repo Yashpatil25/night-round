@@ -46,7 +46,9 @@ export function caseLifecycleChain(scope: Construct, fn: IFunction): IChainable 
     .next(new Choice(scope, 'Reopened?').when(Condition.stringEquals('$.r.result', 'NOT_OPEN'), planStep).otherwise(awaitOutcome));
   remind.addCatch(reassign, { errors: ['States.Timeout'], resultPath: '$.err' }).next(awaitOutcome); // accepted during amber
   reassign.next(new Choice(scope, 'Reassigned?').when(Condition.stringEquals('$.r.code', 'OK'), planStep).otherwise(awaitOutcome));
-  awaitOutcome.addCatch(done, { errors: ['States.Timeout'], resultPath: '$.err' }).next(done);
+  // REOPENED: the van took the people with beds; the others at the spot still need one (red_no_bed), so queue them again.
+  awaitOutcome.addCatch(done, { errors: ['States.Timeout'], resultPath: '$.err' })
+    .next(new Choice(scope, 'OthersWaiting?').when(Condition.stringEquals('$.r.result', 'REOPENED'), planStep).otherwise(done));
 
   // A step that throws (AppSync error, transaction conflicts that never settle) puts the case back in the queue instead of
   // ending its run. At most 3 times, so a lasting bug can't loop through the 4,000 free transitions.
