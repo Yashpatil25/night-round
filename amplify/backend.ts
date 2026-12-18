@@ -27,11 +27,13 @@ Tags.of(backend.stack).add('project', 'winter-hacks');
 // The mutations Lambda writes the model tables directly (conditional transactions).
 const tables = backend.data.resources.tables;
 const tableNames: Record<string, string> = {};
-for (const model of ['Spot', 'Van', 'Shelter', 'Event']) {
+for (const model of ['Spot', 'Van', 'Shelter', 'Event', 'Report']) {
   tables[model].grantReadWriteData(backend.mutations.resources.lambda);
   backend.mutations.addEnvironment(`${model.toUpperCase()}_TABLE`, tables[model].tableName);
   tableNames[model] = tables[model].tableName;
 }
+// getStatus queries the Report table by statusToken: Amplify's table grants above don't cover its indexes.
+backend.mutations.resources.lambda.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:Query'], resources: [`${tables.Report.tableArn}/index/*`] }));
 // simulateNight/compareNights: read shelters, and cache results in their own table (not an
 // Amplify model, so it is never exposed through AppSync). On-demand; edited results expire via TTL.
 const simLambda = backend.simulate.resources.lambda;
@@ -53,6 +55,9 @@ const read = (p: string) => engine.update(readFileSync(new URL(p, import.meta.ur
 for (const f of readdirSync(new URL('../core/src/', import.meta.url)).filter((x) => x.endsWith('.ts')).sort()) read(`../core/src/${f}`);
 read('../data/weather/replay-nights.json');
 backend.simulate.addEnvironment('ENGINE_VERSION', `core-${engine.digest('hex').slice(0, 12)}`);
+// submitReport's public daily cap: one counter item per IST day in the same table (key cap#report#<day>), TTL-removed.
+simCache.grantReadWriteData(backend.mutations.resources.lambda);
+backend.mutations.addEnvironment('COUNTER_TABLE', simCache.tableName);
 
 // Fill the cache on every deploy: the public replay only reads precomputed results (§6.4), and the
 // cache key changes with the engine version and the shelter data. One async invoke per night (40 runs each,
@@ -126,8 +131,14 @@ for (const [model, status] of [['Spot', 'open'], ['Van', 'idle']] as const) {
   }));
 }
 
-// caseStep / dispatchSpot / deskNotice accept only these two roles (checked in the mutations Lambda, on top of the schema rule).
-backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn].map((fn) => fn.role!.roleName).join(','));
+// caseStep / dispatchSpot / deskNotice / reportChange accept only these roles (checked in the mutations Lambda, on top of the schema rule).
+backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn, backend.mutations.resources.lambda].map((fn) => fn.role!.roleName).join(','));
+
+// A new report (submitReport): re-dispatch, so a person merged into an existing spot gets a bed hold too.
+tables.Report.grantStreamRead(dispatchFn).applyBefore(new EventSourceMapping(sfStack, 'DispatchOnReport', {
+  target: dispatchFn, eventSourceArn: tables.Report.tableStreamArn!, startingPosition: StartingPosition.LATEST,
+  batchSize: 10, retryAttempts: 2, filters: [FilterCriteria.filter({ eventName: FilterRule.isEqual('INSERT') })],
+}));
 
 // Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
 backend.addOutput({ custom: { tables: tableNames, caseLifecycleArn: caseLifecycle.stateMachineArn } });

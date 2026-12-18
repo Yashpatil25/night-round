@@ -1,6 +1,11 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { randomBytes } from 'node:crypto';
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SendTaskSuccessCommand, SFNClient } from '@aws-sdk/client-sfn';
+import { addReport, type MergeResult } from '../../../core/src/merge';
+import type { NightState } from '../../../core/src/state';
+import type { Category, Report } from '../../../shared/types';
+import { appsync, CHANGE } from '../lifecycle/handler';
 import { planHolds, planOutcome, type HoldGroup, type ShelterBeds } from './beds';
 
 // Every write is a DynamoDB transaction with conditions, so concurrent callers can't break the rules:
@@ -14,10 +19,15 @@ const T = {
   van: process.env.VAN_TABLE!,
   shelter: process.env.SHELTER_TABLE!,
   event: process.env.EVENT_TABLE!,
+  report: process.env.REPORT_TABLE!,
+  counter: process.env.COUNTER_TABLE!, // the SimCache table: one counter item per IST day, removed by its TTL
 };
 
 type Item = Record<string, unknown>;
 export type Change = { ok: boolean; code: string; spot?: Item; van?: Item; shelters?: Item[]; event?: Item };
+/** submitReport's whole answer, public or desk: never the spot, its place, groups or risk. */
+export type ReportReceipt = { ok: boolean; code: string; statusToken?: string; statusLine?: string };
+export const receipt = (statusToken: string, statusLine: string): ReportReceipt => ({ ok: true, code: 'OK', statusToken, statusLine });
 const fail = (code: string): Change => ({ ok: false, code });
 
 type Outcome = 'inside' | 'refused' | 'hospital' | 'not_found';
@@ -445,12 +455,150 @@ export async function deskNotice(night: string, text: string): Promise<Change> {
   return { ok: true, code: 'OK', shelters: [], event };
 }
 
+// ---- Reports (§4.1): /report (public, API key) and the desk (phone calls to 14461). /core addReport() merges them.
+
+/** Every report can start a case (~8 Step Functions transitions), so the public gets this many per IST day (≤ 240 transitions). */
+export const PUBLIC_REPORTS_PER_DAY = 30;
+const CATEGORIES: readonly Category[] = ['man', 'woman', 'child', 'family'];
+const FLAGS = ['elderly', 'injured', 'intoxicated', 'noBlanket'] as const;
+const SUBMIT = 'Lambda: submitReport (/core addReport)';
+export class BadReport extends Error {}
+
+/**
+ * The reporter's input as a /core Report. The server sets the id, night, time and status token, and a report from
+ * here is never synthetic. Anything odd is rejected with a clear message before it can use a slot or merge.
+ */
+export function toReport(a: Record<string, unknown>, now: Date, id: string, statusToken: string): Report {
+  const bad = (why: string): never => { throw new BadReport(`BAD_REPORT: ${why}`); };
+  const { lat, lng, place, category, count, note } = a;
+  // Rough Delhi NCT box, same as the replay edits: outside it is a typo or abuse.
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !(lat >= 28.4 && lat <= 28.9 && lng >= 76.8 && lng <= 77.4)) bad('lat/lng must be in Delhi');
+  if (typeof place !== 'string' || !place.trim() || place.length > 120) bad('place must be 1 to 120 characters');
+  if (!CATEGORIES.includes(category as Category)) bad(`category must be one of ${CATEGORIES.join(', ')}`);
+  if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > 20) bad('count must be a whole number from 1 to 20');
+  const f = (a.flags && typeof a.flags === 'object' ? a.flags : {}) as Record<string, unknown>;
+  for (const k of FLAGS) if (typeof f[k] !== 'boolean') bad(`flags.${k} must be true or false`);
+  if (note != null && (typeof note !== 'string' || note.length > 500)) bad('note must be at most 500 characters');
+  const t = now.toISOString();
+  return { id, night: nightOf(t), t, lat: lat as number, lng: lng as number, place: (place as string).trim(), category: category as Category,
+    count: count as number, flags: Object.fromEntries(FLAGS.map((k) => [k, f[k]])) as Report['flags'],
+    ...(typeof note === 'string' && note.trim() ? { note: note.trim() } : {}), statusToken, synthetic: false };
+}
+
+/** The writes for one merged report: a new spot (only if its id is still free) or the merged spot (only if unchanged), the report, its event. */
+export function reportWrites(a: { before?: Item; spot: Item; report: Report; event: Item; t: string }): TransactItems {
+  const { before, spot, report, event, t } = a;
+  return [
+    before
+      ? { Update: { TableName: T.spot, Key: { id: spot.id }, ConditionExpression: 'version = :v',
+          UpdateExpression: 'SET groups = :groups, lastReportAt = :last, version = :next, updatedAt = :t',
+          ExpressionAttributeValues: { ':v': before.version, ':groups': spot.groups, ':last': spot.lastReportAt, ':next': spot.version, ':t': t } } }
+      : { Put: { TableName: T.spot, Item: { ...spot, createdAt: t, updatedAt: t, __typename: 'Spot' }, ConditionExpression: 'attribute_not_exists(id)' } },
+    { Put: { TableName: T.report, Item: { ...report, spotId: spot.id, createdAt: t, updatedAt: t, __typename: 'Report' } } },
+    { Put: { TableName: T.event, Item: event } },
+  ];
+}
+
+const REPORT_TEXT: Record<MergeResult, (place: string, people: number) => string> = {
+  new: (p) => `New report at ${p}: a new spot. Finding a bed, then a van.`,
+  same: (p) => `Repeat report at ${p}: the same person, counted once.`,
+  different: (p, n) => `Report at ${p}: a different person, added to the spot (${n} people now).`,
+};
+
+// shortcut: scans the night's spots and reports (tens of rows in one district); query by night once tables grow.
+async function nightRows(table: string, night: string): Promise<Item[]> {
+  const out: Item[] = [];
+  let start: Item | undefined;
+  do {
+    const r = await db.send(new ScanCommand({ TableName: table, FilterExpression: 'night = :n', ExpressionAttributeValues: { ':n': night }, ConsistentRead: true, ExclusiveStartKey: start }));
+    out.push(...(r.Items ?? []));
+    start = r.LastEvaluatedKey;
+  } while (start);
+  return out;
+}
+
+/** One public slot for this IST day (atomic); false once the cap is reached. Taken before writing, so a failed write still uses it. */
+async function takeReportSlot(now: Date): Promise<boolean> {
+  const day = new Date(now.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  try {
+    await db.send(new UpdateCommand({ TableName: T.counter, Key: { key: `cap#report#${day}` },
+      UpdateExpression: 'ADD #n :one SET expiresAt = if_not_exists(expiresAt, :exp)', ConditionExpression: 'attribute_not_exists(#n) OR #n < :cap',
+      ExpressionAttributeNames: { '#n': 'n' },
+      ExpressionAttributeValues: { ':one': 1, ':cap': PUBLIC_REPORTS_PER_DAY, ':exp': Math.floor(Date.parse(`${day}T00:00:00+05:30`) / 1000) + 2 * 86400 } }));
+    return true;
+  } catch (e) {
+    if ((e as Error).name === 'ConditionalCheckFailedException') return false;
+    throw e;
+  }
+}
+
+const REPORT_CHANGE = `mutation ReportChange($spotId: ID!, $eventId: ID!) { reportChange(spotId: $spotId, eventId: $eventId) { ${CHANGE} } }`;
+
+/** Pushes the report's Change to onChange as this Lambda's IAM role. A failed push only delays /desk (the dispatcher's
+ *  dispatchSpot pushes the spot again, and a reload reads it), so it never fails the reporter's write. */
+async function publishReport(spotId: string, eventId: string): Promise<void> {
+  try {
+    await (await appsync()).graphql({ query: REPORT_CHANGE, variables: { spotId, eventId } });
+  } catch (e) {
+    console.error('reportChange push failed', spotId, eventId, e);
+  }
+}
+
+/** Backend only: the Change for a report already written (the spot, its shelters and the report event). */
+export async function reportChange(spotId: string, eventId: string): Promise<Change> {
+  const event = await get(T.event, eventId);
+  return event && event.spotId === spotId ? changed(event, { spotId }) : fail('NOT_FOUND');
+}
+
+export async function submitReport(args: Record<string, unknown>, isPublic: boolean): Promise<ReportReceipt> {
+  const now = new Date();
+  const report = toReport(args, now, crypto.randomUUID(), randomBytes(16).toString('base64url'));
+  if (isPublic && !(await takeReportSlot(now))) return fail('DAILY_LIMIT');
+  for (let attempt = 0; attempt < 5; attempt++) { // another report or the dispatcher changed the spot: re-read and merge again
+    const [spots, reports] = await Promise.all([nightRows(T.spot, report.night), nightRows(T.report, report.night)]);
+    const r = addReport({ night: report.night, spots, reports, shelters: [], vans: [] } as unknown as NightState, report);
+    const spot = r.state.spots.find((x) => x.id === r.spotId)! as unknown as Item;
+    const people = (spot.groups as Group[]).reduce((n, g) => n + g.count, 0);
+    const t = now.toISOString();
+    const event = newEvent(report.night, t, 'report', SUBMIT, REPORT_TEXT[r.merged](report.place, people), { spotId: r.spotId });
+    const before = spots.find((x) => x.id === r.spotId);
+    if ((await transact(reportWrites({ before, spot, report, event, t }))) === 'ok') {
+      await publishReport(r.spotId, event.id as string);
+      return receipt(report.statusToken, spot.statusLine as string);
+    }
+  }
+  return fail('CONFLICT');
+}
+
+export type ReporterStatus = { statusLine: string; done: boolean; updatedAt: string };
+// shortcut: 'declined' counts as done until the refusal re-check (§4.5) lands; then only a final refusal does.
+const CLOSED = new Set(['inside', 'empty', 'declined']);
+/** Only what the reporter may see: never the place, other people, van or shelter. */
+export const reporterStatus = (spot: Item): ReporterStatus =>
+  ({ statusLine: spot.statusLine as string, done: CLOSED.has(spot.status as string), updatedAt: (spot.updatedAt ?? spot.createdAt) as string });
+
+/**
+ * The reporter's status (§4.6, shared/api.md getStatus); null for an unknown token.
+ * shortcut: the line is the spot's, so two reporters of different people at one spot see the same line.
+ */
+export async function getStatus(token: string): Promise<ReporterStatus | null> {
+  if (typeof token !== 'string' || !token || token.length > 64) return null;
+  const r = await db.send(new QueryCommand({ TableName: T.report, IndexName: 'reportsByStatusToken', KeyConditionExpression: 'statusToken = :k',
+    ExpressionAttributeValues: { ':k': token }, ProjectionExpression: 'spotId', Limit: 1 }));
+  const spotId = r.Items?.[0]?.spotId as string | undefined;
+  const spot = spotId ? await get(T.spot, spotId) : undefined;
+  return spot ? reporterStatus(spot) : null;
+}
+
+/** API-key calls carry no identity; Cognito users have a sub. Anything else (IAM) counts as public: fails closed. */
+export const isPublicCaller = (id: Identity) => !(id && typeof (id as { sub?: unknown }).sub === 'string');
+
 type Args = { spotId?: string; vanId?: string; outcome?: Outcome; step?: string; taskToken?: string; plan?: unknown; night?: string; text?: string };
 type Identity = { userArn?: string; cognitoIdentityPoolId?: string | null; cognitoIdentityId?: string | null; claims?: unknown } | null | undefined;
 // Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName), and identity is $ctx.identity.
 type AmplifyEvent = { fieldName: string; arguments: Args; identity?: Identity };
 
-const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice']);
+const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice', 'reportChange']);
 /**
  * Defence in depth for the IAM-only mutations: the empty step-functions-only group must never be the only guard, and
  * Amplify's IAM rule lets in any IAM caller in the account. Only the lifecycle and dispatch Lambdas' own roles pass
@@ -461,7 +609,7 @@ export function fromBackend(id: Identity, roles = (process.env.BACKEND_ROLES ?? 
   return !!role && roles.includes(role) && !id!.cognitoIdentityPoolId && !id!.cognitoIdentityId && id!.claims === undefined;
 }
 
-export const handler = async (event: AmplifyEvent): Promise<Change> => {
+export const handler = async (event: AmplifyEvent): Promise<Change | ReportReceipt | ReporterStatus | null> => {
   if (BACKEND_ONLY.has(event.fieldName) && !fromBackend(event.identity)) throw new Error(`Unauthorized: ${event.fieldName} is for the backend only`);
   const a = event.arguments;
   switch (event.fieldName) {
@@ -471,6 +619,9 @@ export const handler = async (event: AmplifyEvent): Promise<Change> => {
     case 'recordOutcome': return recordOutcome(a.spotId!, a.outcome!);
     case 'caseStep': return caseStep(a.spotId!, a.step!, a.taskToken ?? undefined);
     case 'deskNotice': return deskNotice(a.night!, a.text!);
+    case 'submitReport': return submitReport(a as Record<string, unknown>, isPublicCaller(event.identity));
+    case 'reportChange': return reportChange(a.spotId!, (a as { eventId?: string }).eventId!);
+    case 'getStatus': return getStatus((a as { token?: string }).token!);
     case 'dispatchSpot': return dispatchSpot(a.spotId!, (typeof a.plan === 'string' ? JSON.parse(a.plan) : a.plan) as DispatchPlan); // AWSJSON: string or parsed
     default: throw new Error(`Unknown field ${event.fieldName}`);
   }

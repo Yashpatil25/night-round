@@ -138,7 +138,7 @@ test('"I\'m available": 5 simultaneous taps unblock the van once; an unblocked v
   await seed('Van', van(v, { status: 'blocked' }));
   // through handler() with Amplify's real event shape (fieldName at the top level)
   const results = await Promise.all(Array.from({ length: 5 }, () => m.handler({ fieldName: 'vanAvailable', arguments: { vanId: v } })));
-  assert.equal(results.filter((r) => r.ok).length, 1);
+  assert.equal((results as import('./handler').Change[]).filter((r) => r.ok).length, 1);
   assert.equal((await get('Van', v)).status, 'idle');
   assert.deepEqual(await m.vanAvailable(v), { ok: false, code: 'NOT_BLOCKED' });
 });
