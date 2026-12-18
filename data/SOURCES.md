@@ -60,3 +60,16 @@ Every number Night Round shows about shelters comes from here. Free beds are alw
 1. Save https://delhishelterboard.in/occupancy-report/ once (a single request) to a local file **outside the repo**.
 2. Run `node data/scripts/build-shelters.mts <saved file> --table` (Node 22.6+ runs TypeScript directly).
 3. Update the fetch date and the table above, and check the notes it prints.
+
+## Weather: `data/weather/replay-nights.json`
+
+**Source:** Open-Meteo Historical Weather API (https://open-meteo.com/en/docs/historical-weather-api), hourly `temperature_2m` for Delhi (requested at 28.65, 77.23; Open-Meteo answers with its nearest grid cell, 28.6467, 77.2748), timezone Asia/Kolkata.
+- Fetched once on **18 Dec 2026** (one request, 1 Dec 2025 – 15 Feb 2026). No key, nothing about any person is sent.
+- **Licence:** CC BY 4.0. Credit "Weather data by Open-Meteo.com" in the README's Credits & licences (R9).
+- It is **modelled reanalysis for a grid cell**, not a street-level thermometer reading. Say "hourly temperature (Open-Meteo)", never "measured at Jama Masjid".
+
+**Replay nights:** the three nights `simulateNight` serves, 20:00–06:00 IST:
+- **6 Jan 2026:** the reference night (CLAUDE.md §9). Not the coldest: 10.6°C at 22:00, falling to 8.0°C at 04:00.
+- **8 Jan 2026** and **12 Jan 2026:** the two coldest nights of winter 2025–26 by mean temperature from 22:00 to 04:00 (7.5°C and 7.0°C; lows 6.1°C and 5.6°C).
+
+**Caveat for the story:** none of these nights reached 3°C in this data. The "11:40 PM, 3°C" moment in CLAUDE.md is illustrative. In the video and writeup, use the replayed night's real hourly temperature.
