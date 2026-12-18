@@ -30,6 +30,7 @@ export {
   type TrueGroup,
   type ScriptEvent,
 } from './generate';
+export { keyMoments, type KeyMoment, type MomentId } from './moments';
 export { dispatch, baselineDispatch, shelterStops, type Offer, type DispatchResult } from './dispatch';
 export { straightLineTravel, straightLineMinutes } from './travel';
 export {
