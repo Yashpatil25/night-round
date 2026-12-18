@@ -1,6 +1,6 @@
 export { keywordFill } from './keywordFill';
 export { distanceM, type Point } from './geo';
-export { emptyState, validateShelter, type NightState } from './state';
+export { emptyState, validateShelter, validateVan, VAN_SEATS, type NightState } from './state';
 export {
   addReport,
   splitGroup,
