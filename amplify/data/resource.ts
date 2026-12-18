@@ -231,7 +231,7 @@ export const schema = a.schema({
     seed: a.integer().required(),
     strategy: a.ref('Strategy').required(),
     night: a.string().required(),
-    engine: a.string().required(), // "stub-1" until @core's simulate() lands
+    engine: a.string().required(), // "core-<hash of /core + replay weather>"
     cached: a.boolean().required(),
     computedAt: a.datetime().required(),
     metrics: a.ref('SimMetrics').required(),
