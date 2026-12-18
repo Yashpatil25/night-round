@@ -93,6 +93,13 @@ export type GeneratedNight = {
 /** Run key for a replay. Must match amplify/functions/simulate/contract.ts replayNight(). */
 export const replayNight = (date: string, seed: number) => `replay-${date}-s${seed}`;
 
+/** The seed for a non-reference night: FNV-1a of the date, mixed with the seed. */
+export function nightSeed(seed: number, date: string): number {
+  let h = 0x811c9dc5;
+  for (const c of date) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+  return (h ^ Math.imul(seed, 0x9e3779b1)) | 0;
+}
+
 /** mulberry32: a small, fast, seeded PRNG giving numbers in [0, 1). */
 export function seededRandom(seed: number): () => number {
   let s = seed | 0;
@@ -146,7 +153,9 @@ export function generateNight(seed: number, config: NightConfig): GeneratedNight
   const scripted = config.scripted ?? date === REFERENCE_NIGHT;
 
   const night = replayNight(date, seed);
-  const rand = seededRandom(seed);
+  // Other nights mix their date into the seed, so each night has its own reports. The reference night keeps the
+  // plain seed: its replays (and every pinned number measured on them) stay exactly as they were.
+  const rand = seededRandom(date === REFERENCE_NIGHT ? seed : nightSeed(seed, date));
   const chance = (p: number) => rand() < p;
   const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1)); // inclusive
 

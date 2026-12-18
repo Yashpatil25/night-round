@@ -7,6 +7,8 @@ import type { NightState } from './state';
 
 export const MERGE_RADIUS_M = 150;
 export const MERGE_WINDOW_MIN = 30;
+/** A report counts as an existing group only within this distance of one of that group's own reports. */
+export const GROUP_RADIUS_M = 75;
 export const ACTIVE_STATUSES: readonly SpotStatus[] = ['open', 'offered', 'assigned'];
 export const FIRST_STATUS_LINE = 'Reported. Finding a van and a bed.';
 
@@ -50,14 +52,38 @@ const groupFor = (r: Report): Group => ({
 });
 
 /**
- * A report counts as an existing group only if category, count and elderly all match AND that group's
- * own latest report is within 30 min. (The spot can stay alive on other people's reports; an old group can't.)
+ * A report counts as an existing group only if category, count and elderly all match, that group's own latest
+ * report is within 30 min (the spot can stay alive on other people's reports; an old group can't), the report is
+ * within GROUP_RADIUS_M of one of the group's reports, and its injured / intoxicated / no-blanket flags match.
+ * Two reports that disagree are treated as two people: a missed merge only wastes a seat.
  */
-const sameGroup = (g: Group, r: Report, timeOf: Map<string, string>) =>
+const sameGroup = (g: Group, r: Report, timeOf: Map<string, string>, byId: Map<string, Report>) =>
   g.category === r.category &&
   g.count === r.count &&
   g.elderly === r.flags.elderly &&
-  withinWindow(latestOf(g, timeOf), r.t);
+  withinWindow(latestOf(g, timeOf), r.t) &&
+  nearGroup(g, r, byId) &&
+  sameFlags(g, r, byId);
+
+const MATCH_FLAGS = ['injured', 'intoxicated', 'noBlanket'] as const;
+
+/** Flags must agree with the group's first report. */
+function sameFlags(g: Group, r: Report, byId: Map<string, Report>): boolean {
+  const first = byId.get(g.reportIds[0]!);
+  return first !== undefined && MATCH_FLAGS.every((k) => first.flags[k] === r.flags[k]);
+}
+
+/**
+ * The report must be within GROUP_RADIUS_M of one of the group's own reports. A repeat report about the same
+ * person comes from where that person is; a look-alike stranger elsewhere in the same 150 m spot does not.
+ * (NaN distances fail the check, so a bad coordinate never merges.)
+ */
+function nearGroup(g: Group, r: Report, byId: Map<string, Report>): boolean {
+  return g.reportIds.some((id) => {
+    const p = byId.get(id);
+    return p !== undefined && distanceM(p, r) <= GROUP_RADIUS_M;
+  });
+}
 
 /** The group's latest report time ('' → NaN → never within the window, if no time is known). */
 function latestOf(g: Group, timeOf: Map<string, string>): string {
@@ -120,7 +146,8 @@ export function addReport(
   }
 
   const timeOf = new Map(state.reports.map((r) => [r.id, r.t]));
-  const i = target.groups.findIndex((g) => sameGroup(g, report, timeOf));
+  const byId = new Map(state.reports.map((r) => [r.id, r]));
+  const i = target.groups.findIndex((g) => sameGroup(g, report, timeOf, byId));
   const groups =
     i >= 0
       ? target.groups.map((g, j) => (j === i ? { ...g, reportIds: [...g.reportIds, report.id] } : g))

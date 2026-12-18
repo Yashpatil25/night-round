@@ -83,12 +83,41 @@ describe('addReport', () => {
     expect(headCount(state.spots[0]!)).toBe(4);
   });
 
-  it('just inside 150 m merges; just outside starts a new spot', () => {
+  it('just inside 150 m joins the spot; just outside starts a new spot', () => {
+    // 149 m is past GROUP_RADIUS_M, so it joins the spot as a different person, not the same one.
     const inside = run([report(at('23:30'), 'woman'), report(at('23:31'), 'woman', 1, { at: offset(JAMA_MASJID_GATE_1, 149) })]);
-    expect(inside.merged).toEqual(['new', 'same']);
+    expect(inside.merged).toEqual(['new', 'different']);
+    expect(inside.state.spots).toHaveLength(1);
     const outside = run([report(at('23:30'), 'woman'), report(at('23:31'), 'woman', 1, { at: offset(JAMA_MASJID_GATE_1, 151) })]);
     expect(outside.merged).toEqual(['new', 'new']);
     expect(outside.state.spots).toHaveLength(2);
+  });
+
+  it('the same person only within 75 m of one of their own reports (GROUP_RADIUS_M)', () => {
+    const near = run([report(at('23:30'), 'woman'), report(at('23:31'), 'woman', 1, { at: offset(JAMA_MASJID_GATE_1, 74) })]);
+    expect(near.merged).toEqual(['new', 'same']);
+    const far = run([report(at('23:30'), 'woman'), report(at('23:31'), 'woman', 1, { at: offset(JAMA_MASJID_GATE_1, 76) })]);
+    expect(far.merged).toEqual(['new', 'different']);
+    expect(headCount(far.state.spots[0]!)).toBe(2);
+    // Distance to ANY of the group's reports counts: a third report 70 m on from the second still matches.
+    const chain = run([
+      report(at('23:30'), 'woman'),
+      report(at('23:35'), 'woman', 1, { at: offset(JAMA_MASJID_GATE_1, 70) }),
+      report(at('23:40'), 'woman', 1, { at: offset(JAMA_MASJID_GATE_1, 140) }),
+    ]);
+    expect(chain.merged).toEqual(['new', 'same', 'same']);
+  });
+
+  it('reports whose injured / intoxicated / no-blanket flags disagree are two people', () => {
+    for (const flag of ['injured', 'intoxicated', 'noBlanket'] as const) {
+      const second = report(at('23:31'), 'man');
+      second.flags[flag] = true;
+      expect(run([report(at('23:30'), 'man'), second]).merged).toEqual(['new', 'different']);
+    }
+    const a = report(at('23:30'), 'man');
+    const b = report(at('23:31'), 'man');
+    a.flags.noBlanket = b.flags.noBlanket = true;
+    expect(run([a, b]).merged).toEqual(['new', 'same']);
   });
 
   it('30 min since the latest report merges; 31 min starts a new spot', () => {

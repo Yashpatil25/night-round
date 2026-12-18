@@ -18,6 +18,8 @@ export type Offer = {
   seats: number;
   /** People who don't fit in this van (> 0 → the desk shows "needs a second van"). */
   overflow: number;
+  /** People at the spot with no fitting bed: the van doesn't take them, and the spot stays `red_no_bed`. */
+  noBed: number;
   /** Held shelters to drop people at, nearest-first from the spot (§4.3). Empty for the baseline's unchecked stop. */
   stops: string[];
   offeredAt: string;
@@ -72,10 +74,9 @@ export function shelterStops(state: NightState, spot: Spot): string[] {
 }
 
 /** Make the offer: spot and van both become `offered` (a real change, so both versions go up). */
-function offer(state: NightState, spot: Spot, van: Van, eta: number, now: string, stops: string[]): DispatchResult {
-  const need = headCount(spot);
+function offer(state: NightState, spot: Spot, van: Van, eta: number, now: string, stops: string[], need = headCount(spot)): DispatchResult {
   const seats = Math.min(need, freeSeats(van));
-  const o: Offer = { spotId: spot.id, vanId: van.id, etaMin: eta, seats, overflow: need - seats, stops, offeredAt: now };
+  const o: Offer = { spotId: spot.id, vanId: van.id, etaMin: eta, seats, overflow: need - seats, noBed: headCount(spot) - need, stops, offeredAt: now };
   const next: NightState = {
     ...state,
     spots: state.spots.map((s) =>
@@ -86,6 +87,8 @@ function offer(state: NightState, spot: Spot, van: Van, eta: number, now: string
   return { state: next, offers: [o] };
 }
 
+/** People in groups whose beds are all held. */
+const bedded = (s: Spot) => s.groups.filter((g) => g.heldBeds >= g.count).reduce((n, g) => n + g.count, 0);
 const isWaiting = (s: Spot) => s.status === 'open' && headCount(s) > 0;
 const idleVans = (state: NightState, used: Set<string>) => state.vans.filter((v) => v.status === 'idle' && !used.has(v.id));
 const byOldest = (a: Spot, b: Spot) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : 1);
@@ -94,8 +97,9 @@ const byOldest = (a: Spot, b: Spot) => Date.parse(a.createdAt) - Date.parse(b.cr
  * Night Round's dispatcher, one pass:
  *  1. re-score risk (so a new spot never sits at 0);
  *  2. open spots, highest risk first (ties: oldest first report, then spot id);
- *  3. hold beds first; no fitting bed → `red_no_bed` and no van;
- *  4. offer the nearest idle van with enough free seats (else the nearest idle van).
+ *  3. hold beds first; a group with no fitting bed → `red_no_bed` on the spot, and the van never takes it;
+ *  4. if any group has its beds, offer the nearest idle van with enough free seats for those groups
+ *     (else the nearest idle van). A spot where no group has a bed gets no van.
  * A spot with no free van stays `open` in the queue (escalation decides when it turns red).
  */
 export async function dispatch(state: NightState, now: string, travel: TravelTimes, tempC: number): Promise<DispatchResult> {
@@ -111,15 +115,18 @@ export async function dispatch(state: NightState, now: string, travel: TravelTim
   for (const id of queue) {
     const held = holdBeds(s, id);
     s = held.state;
-    if (held.result === 'no_bed') continue; // never send a van to a shelter that can't take them
+    const spot = s.spots.find((x) => x.id === id)!;
+    // Never send a van to a shelter that can't take them: only groups with all their beds held ride.
+    // The others stay in the spot with `red_no_bed`, so people who have a bed aren't left waiting for them.
+    const need = held.result === 'ok' ? headCount(spot) : bedded(spot);
+    if (need === 0) continue;
 
     const vans = idleVans(s, used);
     if (vans.length === 0) continue;
-    const spot = s.spots.find((x) => x.id === id)!;
-    const pick = pickVan(vans, await etas(travel, spot, vans, 'dispatch'), headCount(spot));
+    const pick = pickVan(vans, await etas(travel, spot, vans, 'dispatch'), need);
     if (!pick) continue;
 
-    const r = offer(s, spot, pick.van, pick.eta, now, shelterStops(s, spot));
+    const r = offer(s, spot, pick.van, pick.eta, now, shelterStops(s, spot), need);
     s = r.state;
     offers.push(...r.offers);
     used.add(pick.van.id);
