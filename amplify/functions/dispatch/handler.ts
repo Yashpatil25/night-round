@@ -85,8 +85,14 @@ export const handler = async () => {
       const before = { night, ...state, spots: mine, reports: reports.filter((r) => ids.has(r.spotId)) } as unknown as NightState;
       const r = await dispatch(before, now, straightLineTravel, tempC);
       for (const [spotId, plan] of plans(before, r.state, r.offers)) {
-        const res = (await gql.graphql({ query: DISPATCH_SPOT, variables: { spotId, plan: JSON.stringify(plan) } })) as { data: { dispatchSpot: { code: string } } };
-        const code = res.data.dispatchSpot.code;
+        let code: string;
+        try { // one spot's failure must not cost the other spots their offers in this run
+          const res = (await gql.graphql({ query: DISPATCH_SPOT, variables: { spotId, plan: JSON.stringify(plan) } })) as { data: { dispatchSpot: { code: string } } };
+          code = res.data.dispatchSpot.code;
+        } catch (e) {
+          console.error('dispatchSpot failed', spotId, JSON.stringify(e).slice(0, 500));
+          continue;
+        }
         if (code !== 'OK') console.warn('dispatchSpot', spotId, code);
         if (code === 'CONFLICT' && plan.offer) conflict = true;
       }

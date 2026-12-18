@@ -337,6 +337,26 @@ export type DispatchPlan = {
 const DISPATCH = 'Lambda: dispatcher (/core)';
 
 /**
+ * The spot's update for one dispatch plan. Pure, so a unit test can hold it to DynamoDB's rule that every name and
+ * value passed is used (a risk-only refresh once sent an unused #s, which DynamoDB rejects outright).
+ */
+export function spotDispatchUpdate(a: { p: DispatchPlan; alert: string; t: string; holdsChange: boolean; bump: boolean; token?: string }) {
+  const { p, alert, t, holdsChange, bump, token } = a;
+  const vanId = p.offer?.vanId;
+  const mustBeOpen = !!p.offer || holdsChange;
+  const sets = ['risk = :risk', 'alert = :alert', 'updatedAt = :t', ...(holdsChange ? ['groups = :groups'] : []), ...(bump ? ['version = version + :one'] : []),
+    ...(vanId ? ['#s = :offered', 'vanId = :van', 'offeredAt = :t'] : [])];
+  return {
+    ConditionExpression: `version = :v${mustBeOpen ? ' AND #s = :open' : ''}${vanId ? (token ? ' AND taskToken = :tok' : ' AND NOT attribute_type(taskToken, :str)') : ''}`,
+    UpdateExpression: `SET ${sets.join(', ')}${vanId ? ' REMOVE taskToken' : ''}`,
+    ...(mustBeOpen ? { ExpressionAttributeNames: S } : {}), // an offer implies mustBeOpen, so #s is always used when passed
+    ExpressionAttributeValues: { ':v': p.version, ':risk': p.risk, ':alert': alert, ':t': t,
+      ...(holdsChange ? { ':groups': p.groups } : {}), ...(bump ? { ':one': 1 } : {}), ...(mustBeOpen ? { ':open': 'open' } : {}),
+      ...(vanId ? { ':offered': 'offered', ':van': vanId, ...(token ? { ':tok': token } : { ':str': 'S' }) } : {}) },
+  };
+}
+
+/**
  * One spot's dispatch result in one transaction: fresh risk, bed holds (shelter counts), the no-bed alert, the van offer.
  * Every row is checked against what the dispatcher saw, so a stale plan changes nothing (CONFLICT) and the next
  * trigger dispatches again. An offer resumes the case's queued Step Functions task with OFFERED.
@@ -368,16 +388,8 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
         : beds.length ? newEvent(night, t, 'beds_held', DISPATCH, `${heldText}${spot.place} waits for a free van.`, { spotId }) : undefined;
 
     const token = typeof spot.taskToken === 'string' ? spot.taskToken : undefined;
-    const sets = ['risk = :risk', 'alert = :alert', 'updatedAt = :t', ...(holdsChange ? ['groups = :groups'] : []), ...(bump ? ['version = version + :one'] : []),
-      ...(vanId ? ['#s = :offered', 'vanId = :van', 'offeredAt = :t'] : [])];
     const r = await transact([
-      { Update: { TableName: T.spot, Key: { id: spotId },
-        ConditionExpression: `version = :v${p.offer || holdsChange ? ' AND #s = :open' : ''}${vanId ? (token ? ' AND taskToken = :tok' : ' AND NOT attribute_type(taskToken, :str)') : ''}`,
-        UpdateExpression: `SET ${sets.join(', ')}${vanId ? ' REMOVE taskToken' : ''}`,
-        ExpressionAttributeNames: S,
-        ExpressionAttributeValues: { ':v': p.version, ':risk': p.risk, ':alert': alert, ':t': t,
-          ...(holdsChange ? { ':groups': p.groups } : {}), ...(bump ? { ':one': 1 } : {}), ...(p.offer || holdsChange ? { ':open': 'open' } : {}),
-          ...(vanId ? { ':offered': 'offered', ':van': vanId, ...(token ? { ':tok': token } : { ':str': 'S' }) } : {}) } } },
+      { Update: { TableName: T.spot, Key: { id: spotId }, ...spotDispatchUpdate({ p, alert, t, holdsChange, bump, token }) } },
       ...held.map((s) => ({ Update: { TableName: T.shelter, Key: { id: s.id }, ConditionExpression: 'version = :v',
         UpdateExpression: 'SET held = :held, version = version + :one, updatedAt = :t',
         ExpressionAttributeValues: { ':v': shelters.get(s.id)!.version, ':held': s.held, ':one': 1, ':t': t } } })),
