@@ -204,6 +204,14 @@ export const schema = a.schema({
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.group('step-functions-only')]),
 
+  // A notice on the desk's event log from the dispatcher Lambda (e.g. "Temperature unavailable: cold score off"). IAM only.
+  deskNotice: a
+    .mutation()
+    .arguments({ night: a.string().required(), text: a.string().required() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.group('step-functions-only')]),
+
   // ---- Night simulation (§6.4). Public via the API key, but only for the fixed nights × seeds,
   // served from the DynamoDB cache; public fresh runs (misses, edits) are capped per IST day; edits are size-capped. The timeline is AWSJSON (shape owned by /core).
   Strategy: a.enum(['nr', 'base']),
@@ -264,7 +272,7 @@ export const schema = a.schema({
 
   onChange: a
     .subscription()
-    .for([a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot')])
+    .for([a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
     .handler(a.handler.custom({ entry: './onChange.js' }))
     .authorization((allow) => [allow.groups(['desk', 'van'])]),
 }).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate'])]);

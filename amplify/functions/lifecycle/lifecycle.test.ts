@@ -105,7 +105,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 after(async () => {
   if (skip) return;
   for (const [model, id] of seeded) await db.send(new DeleteCommand({ TableName: tables![model], Key: { id } }));
-  const ev = await db.send(new ScanCommand({ TableName: tables!.Event, FilterExpression: 'begins_with(spotId, :p) OR begins_with(vanId, :p)', ExpressionAttributeValues: { ':p': run } }));
+  const ev = await db.send(new ScanCommand({ TableName: tables!.Event, FilterExpression: 'begins_with(spotId, :p) OR begins_with(vanId, :p) OR begins_with(night, :p)', ExpressionAttributeValues: { ':p': run } }));
   for (const e of ev.Items ?? []) await db.send(new DeleteCommand({ TableName: tables!.Event, Key: { id: e.id } }));
 });
 

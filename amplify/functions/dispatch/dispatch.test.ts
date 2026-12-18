@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { dispatch } from '../../../core/src/dispatch';
 import type { NightState } from '../../../core/src/state';
 import { straightLineTravel } from '../../../core/src/travel';
-import { plans } from './handler';
+import { COLD_BELOW_C } from '../../../core/src/risk';
+import { plans, tempNow, TEMP_UNAVAILABLE } from './handler';
 
 const t0 = '2026-12-18T17:00:00.000Z', now = '2026-12-18T17:05:00.000Z';
 const night = (vans: { id: string; km: number; status?: string }[]): NightState => ({
@@ -39,4 +40,24 @@ test('dispatcher plans: no idle van → the hold is still written, no offer; the
   const [[, plan]] = plans(before, r.state, r.offers) as [[string, { offer?: unknown; groups: { heldBeds: number }[] }]];
   assert.equal(plan.offer, undefined);
   assert.equal(plan.groups[0]!.heldBeds, 1);
+});
+
+test('temperature: Open-Meteo down with no last value → null (cold score off, run continues); then a reading is used and cached', async () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  try {
+    globalThis.fetch = (async () => { calls++; throw new Error('down'); }) as typeof fetch;
+    assert.equal(await tempNow(), null);
+    globalThis.fetch = (async () => { calls++; return new Response(JSON.stringify({ current: { temperature_2m: 4.2 } })); }) as typeof fetch;
+    assert.equal(await tempNow(), 4.2);
+    assert.equal(await tempNow(), 4.2);
+    assert.equal(calls, 2, 'cached for 30 min');
+  } finally {
+    globalThis.fetch = real;
+  }
+  // The fallback temperature: at COLD_BELOW_C the cold score is exactly 0, so dispatch still runs and scores the rest.
+  const before = night([{ id: 'VA', km: 1 }]);
+  const r = await dispatch(before, now, straightLineTravel, COLD_BELOW_C);
+  assert.equal(r.state.spots[0]!.risk.cold, 0);
+  assert.ok(TEMP_UNAVAILABLE.startsWith('Temperature unavailable: cold score off'));
 });

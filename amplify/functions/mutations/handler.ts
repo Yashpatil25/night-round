@@ -396,7 +396,14 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
   return fail('CONFLICT');
 }
 
-type Args = { spotId?: string; vanId?: string; outcome?: Outcome; step?: string; taskToken?: string; plan?: unknown };
+/** A notice on the desk's event log, from the dispatcher (e.g. the temperature is unavailable). */
+export async function deskNotice(night: string, text: string): Promise<Change> {
+  const event = newEvent(night, new Date().toISOString(), 'notice', DISPATCH, text, {});
+  await transact([{ Put: { TableName: T.event, Item: event } }]);
+  return { ok: true, code: 'OK', shelters: [], event };
+}
+
+type Args = { spotId?: string; vanId?: string; outcome?: Outcome; step?: string; taskToken?: string; plan?: unknown; night?: string; text?: string };
 // Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName).
 type AmplifyEvent = { fieldName: string; arguments: Args };
 
@@ -408,6 +415,7 @@ export const handler = async (event: AmplifyEvent): Promise<Change> => {
     case 'vanAvailable': return vanAvailable(a.vanId!);
     case 'recordOutcome': return recordOutcome(a.spotId!, a.outcome!);
     case 'caseStep': return caseStep(a.spotId!, a.step!, a.taskToken ?? undefined);
+    case 'deskNotice': return deskNotice(a.night!, a.text!);
     case 'dispatchSpot': return dispatchSpot(a.spotId!, (typeof a.plan === 'string' ? JSON.parse(a.plan) : a.plan) as DispatchPlan); // AWSJSON: string or parsed
     default: throw new Error(`Unknown field ${event.fieldName}`);
   }
