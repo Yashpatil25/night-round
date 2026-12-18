@@ -37,7 +37,7 @@ test('dispatcher plans: risk + bed hold + offer to the nearest idle van, against
 test('dispatcher plans: no idle van → the hold is still written, no offer; the case waits for a van to free up', async () => {
   const before = night([{ id: 'VA', km: 1, status: 'blocked' }]);
   const r = await dispatch(before, now, straightLineTravel, 5);
-  const [[, plan]] = plans(before, r.state, r.offers) as [[string, { offer?: unknown; groups: { heldBeds: number }[] }]];
+  const [, plan] = plans(before, r.state, r.offers)[0]!;
   assert.equal(plan.offer, undefined);
   assert.equal(plan.groups[0]!.heldBeds, 1);
 });
