@@ -147,10 +147,11 @@ test('"I\'m available": 5 simultaneous taps unblock the van once; an unblocked v
   assert.deepEqual(await m.vanAvailable(v), { ok: false, code: 'NOT_BLOCKED' });
 });
 
-test('dispatch passes racing on the same night: one van offered once, the last bed held once, the shelter never overbooked', { skip, timeout: 60_000 }, async () => {
+test('dispatch passes racing on the same night: one van offered once, the last bed held once, the shelter never overbooked', { skip, timeout: 90_000 }, async () => {
   const { dispatch } = await import('../../../core/src/dispatch');
   const { straightLineTravel } = await import('../../../core/src/travel');
   const { plans } = await import('../dispatch/handler');
+  const { UpdateCommand } = await import('@aws-sdk/lib-dynamodb');
   type NightState = import('../../../core/src/state').NightState;
   const others = await db.send(new ScanCommand({ TableName: tables!.Van, FilterExpression: '#s = :idle', ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':idle': 'idle' } }));
   assert.equal(others.Count, 0, 'another idle van in the sandbox would join the race');
@@ -162,12 +163,10 @@ test('dispatch passes racing on the same night: one van offered once, the last b
   const rows = {
     shelter: { id: H, name: 'Dispatch race shelter (test)', ...at, capacity: 3, type: 'women', typeSource: 'name', lastNightOccupied: 2,
       occupancyDate: '2026-01-05', held: 0, checkedIn: 0, coordSource: 'manual', version: 0, createdAt: t, updatedAt: t },
-    van: van(V, { ...at }),
+    van: van(V, { ...at, status: 'blocked' }), // freed at the start of the race
     s1: spotRow(S1, true), // elderly: higher risk, first in the queue
     s2: spotRow(S2, false),
   };
-  const snapshot = (spots: Record<string, unknown>[]) =>
-    ({ night: run, reports: [], spots, vans: [rows.van], shelters: [rows.shelter] }) as unknown as NightState;
   const pass = async (state: NightState) => {
     const r = await dispatch(state, new Date().toISOString(), straightLineTravel, 5);
     const codes: string[] = [];
@@ -176,26 +175,29 @@ test('dispatch passes racing on the same night: one van offered once, the last b
   };
   await seed('Shelter', rows.shelter);
   await seed('Van', rows.van);
-  await seed('Spot', rows.s1); // inserting open spots also fires the deployed dispatcher: a fourth racer
+  await seed('Spot', rows.s1); // the deployed dispatcher runs on these inserts: no van yet, so it only holds the bed (S1)
   await seed('Spot', rows.s2);
-  const results = await Promise.all([
-    pass(snapshot([rows.s1, rows.s2])),
-    pass(snapshot([rows.s1, rows.s2])), // the same state, at the same time (Spot and Van triggers together)
-    pass(snapshot([rows.s2])), // a run that started before S1 arrived: it wants the same van and bed for S2
-  ]);
-  await new Promise((r) => setTimeout(r, 4000)); // let the deployed dispatcher finish too
+  await new Promise((r) => setTimeout(r, 6000));
+  // Fresh state, as a dispatch run would read it; then free the van and race: two passes on this same state, plus
+  // the deployed dispatcher, which the van becoming idle triggers at the same moment.
+  const fresh = await Promise.all([get('Spot', S1), get('Spot', S2), get('Van', V), get('Shelter', H)]);
+  const freed = { ...fresh[2], status: 'idle', version: (fresh[2].version as number) + 1 };
+  const state = { night: run, reports: [], spots: [fresh[0], fresh[1]], vans: [freed], shelters: [fresh[3]] } as unknown as NightState;
+  await db.send(new UpdateCommand({ TableName: tables!.Van, Key: { id: V }, UpdateExpression: 'SET #s = :idle, version = :v',
+    ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':idle': 'idle', ':v': freed.version } }));
+  const results = await Promise.all([pass(state), pass(state)]);
+  await new Promise((r) => setTimeout(r, 6000)); // let the deployed dispatcher finish too
 
   const [s1, s2, v, h] = await Promise.all([get('Spot', S1), get('Spot', S2), get('Van', V), get('Shelter', H)]);
   const holds = [s1, s2].reduce((n, s) => n + (s.groups as { holdShelterId?: string; heldBeds: number }[])
     .filter((g) => g.holdShelterId === H).reduce((k, g) => k + g.heldBeds, 0), 0);
   assert.equal(h.held, holds, `shelter held ${h.held} must equal the beds the spots hold (${holds}): no double or leaked holds (${results.flat().join(', ')})`);
   assert.ok(h.held + h.checkedIn <= h.capacity - h.lastNightOccupied, 'never past the estimated free beds');
+  assert.equal(h.held, 1, 'the one free bed is held exactly once');
   const withVan = [s1, s2].filter((s) => s.vanId === V);
-  assert.ok(withVan.length <= 1, 'the van is offered to at most one spot');
-  if (v.status === 'offered') {
-    assert.equal(withVan.length, 1);
-    assert.equal(v.spotId, withVan[0]!.id, 'van and spot agree on the offer');
-    assert.equal(withVan[0]!.status, 'offered');
-  }
-  assert.ok(results.flat().filter((c) => c.endsWith(':OK')).length >= 1, 'someone won');
+  assert.equal(withVan.length, 1, 'the van is offered to exactly one spot');
+  assert.equal(v.status, 'offered');
+  assert.equal(v.spotId, withVan[0]!.id, 'van and spot agree on the offer');
+  const offersWon = results.flat().filter((c) => c.endsWith(':OK') && c.startsWith(withVan[0]!.id as string)).length;
+  assert.ok(offersWon <= 1, `two racing passes both won the offer: ${results.flat().join(', ')}`);
 });
