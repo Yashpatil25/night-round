@@ -1,0 +1,182 @@
+{
+  "nr": [
+    {
+      "eventId": "replay-2026-01-06-s1:e5",
+      "t": "2026-01-06T22:13:00+05:30",
+      "kind": "refused",
+      "moment": "refused",
+      "title": "A refusal is respected",
+      "why": "The person chooses to stay. They get a blanket now and a re-check at 2 AM (or 60 minutes later if it is already past 2 AM)."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e11",
+      "t": "2026-01-06T22:41:00+05:30",
+      "kind": "crew_count",
+      "moment": "crew_fewer",
+      "title": "The crew finds fewer people",
+      "why": "Beds are held for the highest likely count. The crew confirms who is actually there, and the extra beds are released straight away for someone else."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e15",
+      "t": "2026-01-06T23:00:00+05:30",
+      "kind": "beds_held",
+      "moment": "bed_first",
+      "title": "A bed is held before any van moves",
+      "why": "The dispatcher holds a bed of the right type first (a woman alone: a women's or family shelter). No van is sent to a shelter that cannot take the person."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e22",
+      "t": "2026-01-06T23:05:00+05:30",
+      "kind": "report_different",
+      "moment": "different",
+      "title": "A different person adds up",
+      "why": "Anything that differs from the people already at the spot is a new group, so the head-count goes up. When in doubt, the system does not merge: a missed merge only wastes a seat, a wrong one leaves someone behind."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e30",
+      "t": "2026-01-06T23:10:00+05:30",
+      "kind": "inside",
+      "moment": "inside",
+      "title": "\"She's inside.\"",
+      "why": "The reporter's one status line now says so. No names, no photos: just the line."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e44",
+      "t": "2026-01-06T23:17:00+05:30",
+      "kind": "report_same",
+      "moment": "repeat",
+      "title": "A repeat report is counted once",
+      "why": "Same category, count and elderly flag, the same injured / intoxicated / no-blanket flags, within 75 m of that person's earlier reports and within 30 min of the latest one: the same person. They get one bed and one seat, not two."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e58",
+      "t": "2026-01-06T23:25:00+05:30",
+      "kind": "van_silent",
+      "moment": "van_silent",
+      "title": "A van goes silent",
+      "why": "Its crew stops answering. Nothing is lost yet: the case is still in the queue with its bed, and the offer timer is running."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e73",
+      "t": "2026-01-06T23:31:00+05:30",
+      "kind": "amber",
+      "moment": "amber",
+      "title": "Amber at 3 minutes",
+      "why": "The offer has not been accepted in 3 minutes: a second, louder alert, and the case turns amber on the desk."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e83",
+      "t": "2026-01-06T23:38:00+05:30",
+      "kind": "reassigned",
+      "moment": "reassigned",
+      "title": "Reassigned automatically",
+      "why": "After 5 minutes (high risk) or 10, the case goes to the next van. It keeps its place in the queue and its held bed; the silent van gets no new jobs until its crew taps \"I'm available\"."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e84",
+      "t": "2026-01-06T23:38:00+05:30",
+      "kind": "red_no_van",
+      "moment": "red_no_van",
+      "title": "Red: no van can come",
+      "why": "The case is never dropped. The operator gets three options: call the crew, borrow a van from another zone, or call 112 if someone is injured."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e135",
+      "t": "2026-01-07T00:10:00+05:30",
+      "kind": "van_available",
+      "moment": "van_available",
+      "title": "\"I'm available\"",
+      "why": "The silent van's crew taps \"I'm available\", and it can take jobs again."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e168",
+      "t": "2026-01-07T00:19:00+05:30",
+      "kind": "red_no_bed",
+      "moment": "no_bed",
+      "title": "No fitting bed: the operator is told",
+      "why": "Every shelter that can take this person is full. Instead of sending a van to a shelter that would turn them away, the operator is alerted."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e274",
+      "t": "2026-01-07T02:00:00+05:30",
+      "kind": "recheck",
+      "moment": "recheck",
+      "title": "The 2 AM re-check",
+      "why": "The crew goes back to the person who chose to stay. A second refusal is final for the night."
+    }
+  ],
+  "base": [
+    {
+      "eventId": "replay-2026-01-06-s1:e4",
+      "t": "2026-01-06T22:13:00+05:30",
+      "kind": "refused",
+      "moment": "refused",
+      "title": "A refusal is respected",
+      "why": "The person chooses to stay. They get a blanket now and a re-check at 2 AM (or 60 minutes later if it is already past 2 AM)."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e9",
+      "t": "2026-01-06T22:43:00+05:30",
+      "kind": "turned_away",
+      "moment": "turned_away",
+      "title": "Turned away at the door (nearest van)",
+      "why": "The nearest-van baseline drives to the closest shelter without checking its type or its beds. This one could not take them."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e18",
+      "t": "2026-01-06T23:05:00+05:30",
+      "kind": "report_different",
+      "moment": "different",
+      "title": "A different person adds up",
+      "why": "Anything that differs from the people already at the spot is a new group, so the head-count goes up. When in doubt, the system does not merge: a missed merge only wastes a seat, a wrong one leaves someone behind."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e28",
+      "t": "2026-01-06T23:11:00+05:30",
+      "kind": "inside",
+      "moment": "inside",
+      "title": "\"She's inside.\"",
+      "why": "The reporter's one status line now says so. No names, no photos: just the line."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e35",
+      "t": "2026-01-06T23:17:00+05:30",
+      "kind": "report_same",
+      "moment": "repeat",
+      "title": "A repeat report is counted once",
+      "why": "Same category, count and elderly flag, the same injured / intoxicated / no-blanket flags, within 75 m of that person's earlier reports and within 30 min of the latest one: the same person. They get one bed and one seat, not two."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e46",
+      "t": "2026-01-06T23:25:00+05:30",
+      "kind": "van_silent",
+      "moment": "van_silent",
+      "title": "A van goes silent",
+      "why": "Its crew stops answering. Nothing is lost yet: the case is still in the queue with its bed, and the offer timer is running."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e95",
+      "t": "2026-01-07T00:00:00+05:30",
+      "kind": "reassigned",
+      "moment": "reassigned",
+      "title": "Reassigned after 30 minutes (nearest van)",
+      "why": "The nearest-van baseline has no automatic escalation. We assume the operator notices the silent van after 30 minutes (our assumption, labelled), and only then reassigns the case."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e107",
+      "t": "2026-01-07T00:10:00+05:30",
+      "kind": "van_available",
+      "moment": "van_available",
+      "title": "\"I'm available\"",
+      "why": "The silent van's crew taps \"I'm available\", and it can take jobs again."
+    },
+    {
+      "eventId": "replay-2026-01-06-s1:e237",
+      "t": "2026-01-07T02:00:00+05:30",
+      "kind": "recheck",
+      "moment": "recheck",
+      "title": "The 2 AM re-check",
+      "why": "The crew goes back to the person who chose to stay. A second refusal is final for the night."
+    }
+  ]
+}

@@ -251,7 +251,7 @@ export async function simulate(input: SimulateInput): Promise<SimResult> {
       const sp = spot(out.spotId);
       const who = describe(r.category, r.count, r.flags.elderly);
       if (out.merged === 'new') log('report_new', `New report at ${r.place}: ${who}. New spot.`, { spotId: sp.id });
-      else if (out.merged === 'same') log('report_same', `Another report of the same ${who} at ${r.place}: counted once.`, { spotId: sp.id });
+      else if (out.merged === 'same') log('report_same', `Another report about the same person (${who}) at ${r.place}: counted once.`, { spotId: sp.id });
       else log('report_different', `A different person at ${r.place}: ${who}. The spot now has ${sp.groups.reduce((n, g) => n + g.count, 0)} people.`, { spotId: sp.id });
       if (out.merged !== 'same') needDispatch = true;
     }
@@ -317,7 +317,8 @@ export async function simulate(input: SimulateInput): Promise<SimResult> {
         for (const [i, g] of sp.groups.entries()) {
           const o = old.groups[i];
           if (g.holdShelterId && g.heldBeds > 0 && (o?.holdShelterId !== g.holdShelterId || o?.heldBeds !== g.heldBeds)) {
-            log('beds_held', `${describe(g.category, g.count, g.elderly)}: ${g.heldBeds} bed${g.heldBeds > 1 ? 's' : ''} held at ${shelter(g.holdShelterId).name} before any van moves.`, { spotId: sp.id, shelterId: g.holdShelterId });
+            const who = describe(g.category, g.count, g.elderly);
+            log('beds_held', `${who.charAt(0).toUpperCase()}${who.slice(1)}: ${g.heldBeds} bed${g.heldBeds > 1 ? 's' : ''} held at ${shelter(g.holdShelterId).name} before any van moves.`, { spotId: sp.id, shelterId: g.holdShelterId });
           }
         }
         if (sp.alert === 'red_no_bed' && old.alert !== 'red_no_bed') {
@@ -472,7 +473,7 @@ export async function simulate(input: SimulateInput): Promise<SimResult> {
     if (left.length > 0) {
       // Seated groups leave the spot; the others stay open in the queue with their holds.
       setSpot(sp.id, (x) => ({ ...x, status: 'open', vanId: undefined, offeredAt: undefined, groups: x.groups.filter((_, i) => left.includes(i)), version: x.version + 1 }));
-      log('picked', `${vanName(vanId)} picks up ${boarded} at ${sp.place}; ${left.length} group${left.length > 1 ? 's' : ''} need another van.`, { spotId: sp.id, vanId });
+      log('picked', `${vanName(vanId)} picks up ${boarded} at ${sp.place}; ${left.length === 1 ? '1 group needs' : `${left.length} groups need`} another van.`, { spotId: sp.id, vanId });
     } else {
       setSpot(sp.id, (x) => ({ ...x, status: 'picked', statusLine: 'Picked up.', version: x.version + 1 }));
       log('picked', `${vanName(vanId)} picks up ${boarded} at ${sp.place}.`, { spotId: sp.id, vanId });
