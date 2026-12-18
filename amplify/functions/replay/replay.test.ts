@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateNight } from '../../../core/src/generate';
 import { FIXED_NIGHTS } from '../simulate/contract';
-import { ACCEPT_AFTER_MIN, badStart, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, replayReport, silentAt, TICK_MS } from './handler';
+import { ACCEPT_AFTER_MIN, ARRIVE_AFTER_MIN, badStart, crewCounts, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, replayReport, silentAt, TICK_MS } from './handler';
 import { plan } from '../lifecycle/handler';
 import { archivedTempC, clockMs, NIGHT_MIN, nightStartOf, running, timeFor, timeScaleFor, type ReplayRun } from './run';
 
@@ -84,26 +84,45 @@ test('script: Van B is silent from 23:25 until it is available again at 00:10', 
   assert.equal(silentAt(script, 'van-A', at('23:30')), false);
 });
 
-test('crewMoves: accept after a minute, inside after the drive; a silent van accepts nothing but finishes its job', () => {
+test('crewMoves: accept after a minute, pick up on arrival, inside after the drive; a silent van accepts nothing but finishes its job', () => {
   const now = Date.parse('2026-01-06T18:00:00Z');
   const ago = (min: number) => new Date(now - min * 60e3).toISOString();
-  const spots = new Map([
+  const spots = new Map<string, Record<string, unknown>>([
     ['s1', { id: 's1', status: 'offered', vanId: 'van-A', offeredAt: ago(ACCEPT_AFTER_MIN) }],
     ['s2', { id: 's2', status: 'offered', vanId: 'van-B', offeredAt: ago(5) }],
-    ['s3', { id: 's3', status: 'assigned', vanId: 'van-C', acceptedAt: ago(INSIDE_AFTER_MIN) }],
+    ['s3', { id: 's3', status: 'assigned', vanId: 'van-C', acceptedAt: ago(ARRIVE_AFTER_MIN), groups: [{ count: 3 }, { count: 1 }] }],
     ['s4', { id: 's4', status: 'offered', vanId: 'van-D', offeredAt: ago(0.5) }],
-    ['s5', { id: 's5', status: 'assigned', vanId: 'van-E', acceptedAt: ago(INSIDE_AFTER_MIN - 1) }],
+    ['s5', { id: 's5', status: 'assigned', vanId: 'van-E', acceptedAt: ago(ARRIVE_AFTER_MIN - 1), groups: [{ count: 1 }] }],
+    ['s6', { id: 's6', status: 'picked', vanId: 'van-G', pickedAt: ago(INSIDE_AFTER_MIN) }],
+    ['s7', { id: 's7', status: 'picked', vanId: 'van-H', pickedAt: ago(INSIDE_AFTER_MIN - 1) }],
   ]);
   const vans = [
     { id: 'van-A', status: 'offered', spotId: 's1' }, { id: 'van-B', status: 'offered', spotId: 's2' }, { id: 'van-C', status: 'toSpot', spotId: 's3' },
     { id: 'van-D', status: 'offered', spotId: 's4' }, { id: 'van-E', status: 'toSpot', spotId: 's5' }, { id: 'van-F', status: 'idle' },
+    { id: 'van-G', status: 'toShelter', spotId: 's6' }, { id: 'van-H', status: 'toShelter', spotId: 's7' },
   ];
   assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-B'), [
     { kind: 'accept', spotId: 's1', vanId: 'van-A' },
-    { kind: 'inside', spotId: 's3', vanId: 'van-C' },
+    { kind: 'pickup', spotId: 's3', vanId: 'van-C', counts: [3, 1] }, // no truth given: the reported counts
+    { kind: 'inside', spotId: 's6', vanId: 'van-G' },
   ]);
-  assert.deepEqual(crewMoves(vans, spots, now, () => false).map((m) => m.vanId), ['van-A', 'van-B', 'van-C']);
-  assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-C').map((m) => m.vanId), ['van-A', 'van-B', 'van-C'], 'silent van-C still reports inside');
+  assert.deepEqual(crewMoves(vans, spots, now, () => false, () => [2, 1]).find((m) => m.kind === 'pickup'), { kind: 'pickup', spotId: 's3', vanId: 'van-C', counts: [2, 1] });
+  assert.deepEqual(crewMoves(vans, spots, now, () => false).map((m) => m.vanId), ['van-A', 'van-B', 'van-C', 'van-G']);
+  assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-C' || id === 'van-G').map((m) => m.vanId), ['van-A', 'van-B', 'van-C', 'van-G'], 'silent vans still pick up and report inside');
+});
+
+test('crewCounts: the crew finds the truth, so the scripted family of 3 is 2; each person once; unknown reports keep their count', () => {
+  const g = generateNight(7, { date: '2026-01-06' });
+  const ownerOf = new Map(g.truth.flatMap((p) => p.reportIds.map((id) => [id.split(':').pop()!, p] as const)));
+  const asReplay = (ids: string[]) => ids.map((id) => `replay-2026-01-06-s7-9:${id.split(':').pop()}`);
+  const family = g.truth.find((p) => p.scripted === 'jm-family')!;
+  assert.deepEqual([family.reportedCount, family.actualCount], [3, 2]);
+  assert.deepEqual(crewCounts([{ count: 3, reportIds: asReplay(family.reportIds) }], ownerOf), [2]);
+  const woman = g.truth.find((p) => p.scripted === 'jm-woman')!;
+  assert.equal(woman.reportIds.length, 2);
+  assert.deepEqual(crewCounts([{ count: 1, reportIds: asReplay([woman.reportIds[0]!]) }, { count: 1, reportIds: asReplay([woman.reportIds[1]!]) }], ownerOf), [1, 0],
+    'a missed merge: the same woman is found once');
+  assert.deepEqual(crewCounts([{ count: 4, reportIds: ['x:report-99999'] }], ownerOf), [4]);
 });
 
 test('crewMoves: a blocked van the script did not silence is recovered (stand-in "I\'m available"); a silenced one is not', () => {

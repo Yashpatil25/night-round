@@ -3,7 +3,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { ListExecutionsCommand, SFNClient, StopExecutionCommand } from '@aws-sdk/client-sfn';
-import { generateNight, type ScriptEvent } from '../../../core/src/generate';
+import { generateNight, type ScriptEvent, type TrueGroup } from '../../../core/src/generate';
 import type { Report } from '../../../shared/types';
 import { isDemo } from '../demo';
 import { appsync, CHANGE } from '../lifecycle/handler';
@@ -24,8 +24,9 @@ export const DEMO_NOT_ALLOWED = 'DEMO_NOT_ALLOWED';
 // ladder's amber comes 2 s after an offer (reassignment 1 s later), so the crews must look at least every 0.5 s.
 export const TICK_MS = 500;
 export const ACCEPT_AFTER_MIN = 1; // replay minutes before a crew accepts an offer
-// shortcut: a fixed drive + handover time, no route; the crew records `inside` without a pickup count until recordPickup lands.
-export const INSIDE_AFTER_MIN = 15;
+// shortcut: fixed drive and handover times, no route; every crew records `inside` (no refusals) until the refusal re-check lands.
+export const ARRIVE_AFTER_MIN = 10; // replay minutes from accepting to the pickup (drive to the spot)
+export const INSIDE_AFTER_MIN = 5; // replay minutes from the pickup to `inside` (drive to the shelter + handover)
 const MIN_SCALE = 1 / 120, MAX_SCALE = 1;
 
 /** Input check for startReplay; the error code, or null. */
@@ -51,14 +52,36 @@ export function silentAt(script: readonly ScriptEvent[], vanId: string, ms: numb
   return silent;
 }
 
-export type CrewMove = { kind: 'accept' | 'inside'; spotId: string; vanId: string } | { kind: 'recover'; vanId: string };
+export type CrewMove = { kind: 'accept' | 'inside'; spotId: string; vanId: string } | { kind: 'pickup'; spotId: string; vanId: string; counts: number[] }
+  | { kind: 'recover'; vanId: string };
+
 /**
- * The crews of a Live replay: accept an offer after ACCEPT_AFTER_MIN, report `inside` INSIDE_AFTER_MIN after
- * accepting. A silent van accepts no new offer (as in /core) but finishes the job it has, so the real escalation
+ * What the crew really finds, one count per group: the generator's truth (actualCount) for the people behind the
+ * group's reports, each person found once (a person in two groups, a missed merge, is found in the first). So the
+ * scripted "family of 3 is 2" plays. A group with no known person keeps its reported count.
+ * shortcut: per spot only, so a person also reported at another spot (a missed merge across spots) is found twice.
+ */
+export function crewCounts(groups: { count: number; reportIds?: string[] }[], ownerOf: Map<string, TrueGroup>): number[] {
+  const found = new Set<string>();
+  const out = groups.map((g) => {
+    const owners = (g.reportIds ?? []).map((id) => ownerOf.get(id.split(':').pop()!)).filter((p): p is TrueGroup => !!p);
+    if (!owners.length) return g.count;
+    let n = 0;
+    for (const p of owners) if (!found.has(p.id)) { found.add(p.id); n += p.actualCount; }
+    return n;
+  });
+  return out.some((n) => n > 0) ? out : groups.map((g) => g.count); // nobody at all can't happen within one spot; never send all-zero
+}
+const reported = (spot: Item) => (spot.groups as { count: number }[]).map((g) => g.count);
+/**
+ * The crews of a Live replay: accept an offer after ACCEPT_AFTER_MIN; on arrival (ARRIVE_AFTER_MIN after accepting)
+ * record the pickup with the counts they really find (`counts`: crewCounts in the feeder); report `inside`
+ * INSIDE_AFTER_MIN after the pickup. A silent van accepts no new offer (as in /core) but finishes the job it has, so the real escalation
  * ladder (amber, reassign, blocked) plays out on its next offer. 'recover': a van blocked while the script did NOT
  * silence it (a false escalation) gets "I'm available" from its stand-in crew; the feeder logs each one.
  */
-export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, silent: (vanId: string) => boolean): CrewMove[] {
+export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, silent: (vanId: string) => boolean,
+  counts: (spot: Item) => number[] = reported): CrewMove[] {
   const out: CrewMove[] = [];
   for (const v of vans) {
     const vanId = v.id as string;
@@ -68,7 +91,9 @@ export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, si
     const since = (iso: unknown) => (typeof iso === 'string' ? (ms - Date.parse(iso)) / 60e3 : -Infinity);
     if (v.status === 'offered' && spot.status === 'offered' && spot.vanId === vanId && !silent(vanId) && since(spot.offeredAt) >= ACCEPT_AFTER_MIN) {
       out.push({ kind: 'accept', spotId: spot.id as string, vanId });
-    } else if (v.status === 'toSpot' && spot.status === 'assigned' && spot.vanId === vanId && since(spot.acceptedAt) >= INSIDE_AFTER_MIN) {
+    } else if (v.status === 'toSpot' && spot.status === 'assigned' && spot.vanId === vanId && since(spot.acceptedAt) >= ARRIVE_AFTER_MIN) {
+      out.push({ kind: 'pickup', spotId: spot.id as string, vanId, counts: counts(spot) });
+    } else if (v.status === 'toShelter' && spot.status === 'picked' && spot.vanId === vanId && since(spot.pickedAt) >= INSIDE_AFTER_MIN) {
       out.push({ kind: 'inside', spotId: spot.id as string, vanId });
     }
   }
@@ -171,6 +196,7 @@ export async function getReplay(): Promise<RunResult | null> {
 
 const ACCEPT = `mutation A($spotId: ID!, $vanId: ID!) { acceptOffer(spotId: $spotId, vanId: $vanId) { ${CHANGE} } }`;
 const INSIDE = `mutation O($spotId: ID!) { recordOutcome(spotId: $spotId, outcome: inside) { ${CHANGE} } }`;
+const PICKUP = `mutation P($spotId: ID!, $vanId: ID!, $counts: [Int!]!) { recordPickup(spotId: $spotId, vanId: $vanId, actualCounts: $counts) { ${CHANGE} } }`;
 const VAN_AVAILABLE = `mutation V($vanId: ID!) { vanAvailable(vanId: $vanId) { ${CHANGE} } }`;
 const DESK_NOTICE = `mutation N($night: String!, $text: String!) { deskNotice(night: $night, text: $text) { ${CHANGE} } }`;
 
@@ -182,6 +208,7 @@ export async function feed(night: string): Promise<void> {
   const gen = generateNight(run.seed, { date: run.date }); // seeded: the same night every time, so nothing to store
   const reports = [...gen.reports].sort((a, b) => a.t.localeCompare(b.t));
   const script = [...gen.script].sort((a, b) => a.t.localeCompare(b.t));
+  const ownerOf = new Map(gen.truth.flatMap((p) => p.reportIds.map((id) => [id.split(':').pop()!, p] as const))); // report-N → the real person
   const gql = await appsync();
   let sent = run.sent ?? 0, scriptSent = run.scriptSent ?? 0;
 
@@ -211,14 +238,16 @@ export async function feed(night: string): Promise<void> {
       scan(T.van).then((vs) => vs.filter((v) => run!.vans.includes(v.id as string))),
       scan(T.spot, { expr: 'night = :n', values: { ':n': night } }),
     ]);
-    await Promise.all(crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms)).map(async (m) => {
+    await Promise.all(crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms), (spot) => crewCounts(spot.groups as { count: number; reportIds?: string[] }[], ownerOf)).map(async (m) => {
       const fail = (x: unknown) => console.warn(m.kind, m.vanId, JSON.stringify(x).slice(0, 300));
       if (m.kind === 'recover') { // visible on the desk and in the logs: a working van was escalated (should not happen)
         console.warn('stand-in recovery', m.vanId);
         await gql.graphql({ query: DESK_NOTICE, variables: { night, text: `Stand-in recovery: ${m.vanId} was blocked though the script didn't silence it; its stand-in crew tapped "I'm available".` } }).catch(fail);
         await gql.graphql({ query: VAN_AVAILABLE, variables: { vanId: m.vanId } }).catch(fail);
       } else {
-        await gql.graphql(m.kind === 'accept' ? { query: ACCEPT, variables: { spotId: m.spotId, vanId: m.vanId } } : { query: INSIDE, variables: { spotId: m.spotId } }).catch(fail);
+        await gql.graphql(m.kind === 'accept' ? { query: ACCEPT, variables: { spotId: m.spotId, vanId: m.vanId } }
+          : m.kind === 'pickup' ? { query: PICKUP, variables: { spotId: m.spotId, vanId: m.vanId, counts: m.counts } }
+          : { query: INSIDE, variables: { spotId: m.spotId } }).catch(fail);
       }
     }));
 
