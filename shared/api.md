@@ -7,7 +7,7 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 ## Mutations
 | Name | Status | Input | Result / rule |
 |---|---|---|---|
-| `submitReport` | coming | see below | A Change with `statusToken`. Public (API key, capped) + desk. |
+| `submitReport` | coming | see below | A receipt only: `{ ok, code, statusToken, statusLine }`, never the spot. Public (API key, capped) + desk. |
 | `splitGroup` | coming | `spotId, groupIndex?` | Desk only. "These are different people": splits merged groups back into one group per report. |
 | `acceptOffer` | live | `spotId, vanId, taskToken` | **Conditional write:** `spot.status = offered` AND `spot.vanId = vanId`. A late caller gets `ALREADY_TAKEN`. |
 | `operatorAcceptByPhone` | live | `spotId, vanId` | Operator marks a phone acceptance. |
@@ -18,9 +18,10 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 | `stopReplay` | coming | — | Desk only. Stops the running Live replay. |
 | `caseStep` | live | `spotId, step, taskToken?` | Not for the app: IAM only, called by the Step Functions case lifecycle. `step`: `queue` \| `red` \| `await_accept` \| `remind` \| `reassign` \| `await_outcome`. Returns a Change, so `onChange` pushes amber, reassignments and red to `/desk` and `/van`. |
 | `deskNotice` | live | `night, text` | Not for the app: IAM only, from the dispatcher Lambda. Adds a `notice` event to the desk log, e.g. "Temperature unavailable: assuming 5°C" (once per night while the weather service is down and there is no earlier reading). |
+| `reportChange` | coming | `spotId, eventId` | Not for the app: IAM only, called by the mutations Lambda right after `submitReport`'s write, so `onChange` pushes the report's Change (spot, shelters, event kind `report`) to `/desk`. |
 | `dispatchSpot` | live | `spotId, plan` (AWSJSON) | Not for the app: IAM only, called by the dispatcher Lambda (`/core` `dispatch()`) when a spot opens or a van becomes free. One spot's fresh risk, bed holds, `red_no_bed` alert and van offer, in one conditional transaction. Returns a Change (event kinds `offered`, `beds_held`, `red_no_bed`). A partial offer (the van takes only the groups with beds) keeps `alert: red_no_bed` on the offered spot for the people left there. |
 
-`caseStep`, `deskNotice` and `dispatchSpot` are refused (an error, not a code) for every caller except the lifecycle and dispatcher Lambdas' own IAM roles: no signed-in user, API key or other IAM caller.
+`caseStep`, `deskNotice`, `dispatchSpot` and `reportChange` are refused (an error, not a code) for every caller except the lifecycle, dispatcher and mutations Lambdas' own IAM roles: no signed-in user, API key or other IAM caller.
 
 Every mutation returns a Change with `ok` and `code`. Codes: `OK`, `ALREADY_TAKEN`, `NOT_BLOCKED`, `NOT_FOUND`, `ALREADY_DONE`, `NO_BED`, `CONFLICT`, `NOT_OPEN` (the case was already offered or handled), `NOT_OFFERED` (amber/reassign came too late: the offer was already accepted), `BAD_STEP` (unknown step); `caseStep` also answers `OFFERED` / `ACCEPTED` when the case already moved on, and `REOPENED` when an outcome left people at the spot who still need a bed. There is no `NO_VAN` code: with no free van the spot gets `alert: red_no_van` and waits: the dispatcher offers it as soon as a van becomes free.
 
@@ -34,12 +35,12 @@ Every mutation returns a Change with `ok` and `code`. Codes: `OK`, `ALREADY_TAKE
 | `getStatus` | coming | `token` | Public (API key) + desk. The reporter's status line + `done` + `updatedAt`, nothing else. |
 | `getReplay` | coming | — | Desk only. The running Live replay, or null. |
 | `getOfferVoice` | coming (P1) | `spotId` | Van + desk. A short-lived URL to the Hindi voice line for that job (Polly, cached in S3). |
-| `simulateNight` | live | `date, seed, strategy ('nr' \| 'base'), edits?` | `{ date, seed, strategy, night, engine, cached, computedAt, metrics, timeline }`. Lambda running `/core`, cached in DynamoDB. Only the fixed set: nights `2026-01-06` (default), `2026-01-05`, `2026-01-07` (the last two are placeholders until A's night config) × seeds 1–20. **Cache hits are free for everyone.** **Public (API key):** each fresh run (a cache miss, with or without `edits`) takes one of **200 slots per IST day**; after that, `DAILY_LIMIT` until midnight IST (cached replays keep working). Signed-in users are not capped. `edits`: at most 5, kinds `addReport` / `silenceVan`; edited results are cached for 1 day. |
+| `simulateNight` | live | `date, seed, strategy ('nr' \| 'base'), edits?` | `{ date, seed, strategy, night, engine, cached, computedAt, metrics, timeline }`. Lambda running `/core`, cached in DynamoDB. Only the fixed set: nights `2026-01-06` (default), `2026-01-08`, `2026-01-12` (each with its archived hourly temperatures) × seeds 1–20. `engine` is `core-<hash>`: it changes whenever `/core` or the replay weather changes, and the cache recomputes. **Cache hits are free for everyone.** **Public (API key):** each fresh run (a cache miss, with or without `edits`) takes one of **200 slots per IST day**; after that, `DAILY_LIMIT` until midnight IST (cached replays keep working). Signed-in users are not capped. `edits`: at most 5, kinds `addReport` / `silenceVan`; edited results are cached for 1 day. |
 | `compareNights` | live | `date, seeds[]?` | `{ date, engine, rows: [{ seed, nr, base }], summary: [{ metric, nrMean, nrMin, nrMax, baseMean, baseMin, baseMax }] }`. Omit `seeds` for all 20. Same rule: cache hits free; each public fresh run takes a slot. |
 
-**`timeline` is an AWSJSON string: call `JSON.parse(result.timeline)` before using it.** Shape (provisional until `/core`'s `simulate()` lands; today's results come from a stub, `engine: "stub-1"`, with every event text starting `[stub]`):
+**`timeline` is an AWSJSON string: call `JSON.parse(result.timeline)` before using it.** Shape: `/core`'s `SimTimeline` (`core/src/simulate.ts`). **Frames are deltas:** each frame holds only the rows that changed since the previous one (the first has every van and shelter); keep the latest row per id for the full picture at a time.
 ```ts
-type Timeline = { night: string; events: DeskEvent[]; frames: { t: string; spots: Spot[]; vans: Van[]; shelters: { id: string; held: number; checkedIn: number }[] }[] };
+type Timeline = { night: string; frameMode: 'delta'; events: DeskEvent[]; frames: { t: string; spots: Spot[]; vans: Van[]; shelters: { id: string; held: number; checkedIn: number }[] }[] };
 ```
 
 ## Subscriptions
@@ -50,7 +51,7 @@ type Timeline = { night: string; events: DeskEvent[]; frames: { t: string; spots
 
 ## Coming: exact contracts
 
-GraphQL as AppSync will expose it. Every **coming** mutation that returns a Change is added to `onChange`, so the caller must request the full Change selection (see Subscriptions). Invalid input is a GraphQL error whose message starts with the code (e.g. `BAD_REPORT: count must be 1–20`); everything else answers with `ok` + `code`.
+GraphQL as AppSync will expose it. Every **coming** mutation that returns a Change is added to `onChange` (`submitReport` returns a receipt instead; its Change goes out through `reportChange`), so the caller must request the full Change selection (see Subscriptions). Invalid input is a GraphQL error whose message starts with the code (e.g. `BAD_REPORT: count must be 1–20`); everything else answers with `ok` + `code`.
 
 ### submitReport (coming): `/report`
 ```graphql
@@ -61,14 +62,15 @@ submitReport(
   count: Int!,                     # 1–20
   flags: ReportFlagsInput!,        # { elderly, injured, intoxicated, noBlanket }: all Boolean!
   note: String                     # optional, at most 500 characters
-): Change                          # Change gains one nullable field: statusToken: String
+): ReportReceipt
+type ReportReceipt { ok: Boolean!, code: String!, statusToken: String, statusLine: String }   # token and line only when ok
 ```
 - **The fields are the reporter's confirmed ones.** `/report` runs the keyword fill (`/core` `keywordFill`) in the browser and the reporter confirms the fields before sending (§4.10). The server **validates only**: it never re-runs the keyword fill or changes `category`, `count` or `flags`. `note` is stored as sent (desk only; never shown to other reporters).
 - **The server sets** `id`, `t` (now), `night` (the IST evening the report belongs to: before noon IST counts as the previous evening), `statusToken` (16 random bytes, base64url: 22 characters) and `synthetic: false`.
 - It merges the report into a spot (`/core` `addReport`: 150 m / 30 min, group rule in §4.1) in one conditional transaction; a new spot starts its case and the dispatcher runs.
-- **Result:** `ok, code, statusToken, spot, shelters, event` (event kind `report`: new spot, same person, or a different person added). `/report` shows only the status link `/s/<statusToken>`; the rest is for `onChange` (desk).
+- **Result: a receipt only, for every caller (desk included):** `statusToken` (for the link `/s/<statusToken>`) and the first `statusLine`. **Never the spot, its place, groups or risk**: a public caller could otherwise send reports at chosen coordinates to find out where vulnerable people are. `/desk` gets the full Change through `onChange` (the server calls `reportChange` after the write; event kind `report`: new spot, same person, or a different person added).
 - **Codes:** `OK` · `DAILY_LIMIT`: the public cap is used up for today; the page shows "Please call 14461" · `CONFLICT`: too many simultaneous writes (5 tries); safe to send again.
-- **Public rate limit:** API-key callers share **30 accepted reports per IST day** (every report can start a case, a Step Functions execution). Validation runs first, so a rejected report takes no slot. Signed-in desk users are not capped (the operator enters phoned-in reports).
+- **Public rate limit:** API-key callers share **30 accepted reports per IST day** (one shared cap, since an API-key call carries no caller identity: one abuser can use up the day; accepted for now) (every report can start a case, a Step Functions execution). Validation runs first, so a rejected report takes no slot. Signed-in desk users are not capped (the operator enters phoned-in reports).
 - **Auth:** API key (public) + `desk` group.
 
 ### getStatus (coming): `/s/[token]`

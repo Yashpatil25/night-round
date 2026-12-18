@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { defineBackend } from '@aws-amplify/backend';
 import { Aspects, CfnResource, RemovalPolicy, Stack, TagManager, Tags, type IAspect } from 'aws-cdk-lib';
 import { AttributeType, BillingMode, Table } from 'aws-cdk-lib/aws-dynamodb';
@@ -14,6 +16,7 @@ import { data } from './data/resource';
 import { caseLifecycleChain } from './functions/lifecycle/machine';
 import { lifecycle } from './functions/lifecycle/resource';
 import { mutations } from './functions/mutations/resource';
+import { FIXED_NIGHTS } from './functions/simulate/contract';
 import { simulate } from './functions/simulate/resource';
 
 const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, caseStart, dispatch });
@@ -45,31 +48,39 @@ tables.Shelter.grantReadData(simLambda);
 backend.simulate.addEnvironment('SIMCACHE_TABLE', simCache.tableName);
 backend.simulate.addEnvironment('SHELTER_TABLE', tables.Shelter.tableName);
 tableNames.SimCache = simCache.tableName;
+// The engine version in every cache key: a hash of /core and the replay weather, so changing either recomputes the
+// replays. Line endings normalised, so a Windows and a Linux build of the same code agree.
+const engine = createHash('sha256');
+const read = (p: string) => engine.update(readFileSync(new URL(p, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+for (const f of readdirSync(new URL('../core/src/', import.meta.url)).filter((x) => x.endsWith('.ts')).sort()) read(`../core/src/${f}`);
+read('../data/weather/replay-nights.json');
+backend.simulate.addEnvironment('ENGINE_VERSION', `core-${engine.digest('hex').slice(0, 12)}`);
 // submitReport's public daily cap: one counter item per IST day in the same table (key cap#report#<day>), TTL-removed.
 simCache.grantReadWriteData(backend.mutations.resources.lambda);
 backend.mutations.addEnvironment('COUNTER_TABLE', simCache.tableName);
 
 // Fill the cache on every deploy: the public replay only reads precomputed results (§6.4), and the
-// cache key changes with the engine version and the shelter data. Async invoke, so a slow precompute
-// never holds up the deploy; already-cached results are skipped. The helper Lambda gets 1-day logs
-// and the project tag from the aspects below, and may only invoke the simulate Lambda.
-// shortcut: the whole precompute runs in one 30 s invoke, fine for the stub; switch to one invoke per night when /core's simulate() lands.
-new AwsCustomResource(Stack.of(simLambda), 'SimPrecompute', {
-  onUpdate: { // also runs on create
-    service: 'Lambda',
-    action: 'invoke',
-    parameters: {
-      FunctionName: simLambda.functionName,
-      InvocationType: 'Event',
-      Payload: JSON.stringify({ precompute: true, deploy: new Date().toISOString() }), // changes every deploy
+// cache key changes with the engine version and the shelter data. One async invoke per night (40 runs each,
+// well inside the 30 s timeout), so a slow precompute never holds up the deploy; already-cached results are
+// skipped. The helper Lambda gets 1-day logs and the project tag from the aspects below, and may only invoke
+// the simulate Lambda.
+FIXED_NIGHTS.forEach((date, i) =>
+  new AwsCustomResource(Stack.of(simLambda), i === 0 ? 'SimPrecompute' : `SimPrecompute${date.replace(/-/g, '')}`, {
+    onUpdate: { // also runs on create
+      service: 'Lambda',
+      action: 'invoke',
+      parameters: {
+        FunctionName: simLambda.functionName,
+        InvocationType: 'Event',
+        Payload: JSON.stringify({ precompute: true, date, deploy: new Date().toISOString() }), // changes every deploy
+      },
+      physicalResourceId: PhysicalResourceId.of(`simulate-precompute-${date}`),
     },
-    physicalResourceId: PhysicalResourceId.of('simulate-precompute'),
-  },
-  policy: AwsCustomResourcePolicy.fromStatements([
-    new PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [simLambda.functionArn] }),
-  ]),
-  installLatestAwsSdk: false,
-});
+    policy: AwsCustomResourcePolicy.fromStatements([
+      new PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [simLambda.functionArn] }),
+    ]),
+    installLatestAwsSdk: false,
+  }));
 
 // ---- Case lifecycle (§4.4, §6.5): the chain lives in functions/lifecycle/machine.ts.
 const lifecycleFn = backend.lifecycle.resources.lambda;

@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto';
-import type { Category, DeskEvent, Metrics, Shelter, Spot, Van } from '../../../shared/types';
+import type { SimFrame, SimTimeline } from '../../../core/src/simulate';
+import type { Category, Metrics, Shelter } from '../../../shared/types';
+export { replayNight } from '../../../core/src/generate';
 
-// The interface simulateNight/compareNights call. Today a stub (./stub.ts) implements it;
-// @core's simulate() replaces it when it lands, without touching the handler or the cache.
+// The interface simulateNight/compareNights call; ./engine.ts implements it with /core's simulate().
 
 export type Strategy = 'nr' | 'base';
 export const STRATEGIES: readonly Strategy[] = ['nr', 'base'];
 
 // CLAUDE.md §6.4 cost cap (no WAF): only these nights and seeds, all precomputed and cached.
-// shortcut: 2026-01-06 is the reference night (§9); the other two are placeholders until A's
-// replay night config (data/) names the real cold nights.
-export const FIXED_NIGHTS: readonly string[] = ['2026-01-06', '2026-01-05', '2026-01-07'];
+// The reference night (§9) first; each has archived hourly temperatures in data/weather/replay-nights.json.
+export const FIXED_NIGHTS: readonly string[] = ['2026-01-06', '2026-01-08', '2026-01-12'];
 export const SEEDS: readonly number[] = Array.from({ length: 20 }, (_, i) => i + 1);
 
 // Interactive edits on /replay ("add a report", "make a van go silent"), size-capped (§6.4).
@@ -19,16 +19,13 @@ export type Edit =
   | { kind: 'addReport'; t: string; lat: number; lng: number; category: Category; count: number }
   | { kind: 'silenceVan'; vanId: string; t: string };
 
-// Provisional playback shape for /replay. It travels as AWSJSON, so A and C can change it without a schema change.
-export type Frame = { t: string; spots: Spot[]; vans: Van[]; shelters: { id: string; held: number; checkedIn: number }[] };
-export type Timeline = { night: string; events: DeskEvent[]; frames: Frame[] };
+// /core's playback shape (delta frames). It travels as AWSJSON, so A and C can change it without a schema change.
+export type Frame = SimFrame;
+export type Timeline = SimTimeline;
 
 export type SimInput = { night: string; date: string; seed: number; strategy: Strategy; shelters: Shelter[]; edits: Edit[] };
 export type SimOutput = { timeline: Timeline; metrics: Metrics };
-export type Simulator = { version: string; run(input: SimInput): SimOutput };
-
-/** Run key for a replay, same convention as NightState.night in /core. */
-export const replayNight = (date: string, seed: number) => `replay-${date}-s${seed}`;
+export type Simulator = { version: string; run(input: SimInput): Promise<SimOutput> };
 
 const CATEGORIES: readonly Category[] = ['man', 'woman', 'child', 'family'];
 // Rough Delhi NCT bounding box: anything outside is a typo or abuse.
