@@ -1,0 +1,589 @@
+{
+  "date": "2026-01-06",
+  "engine": "core-fixture",
+  "rows": [
+    {
+      "seed": 1,
+      "nr": {
+        "highRiskInsideBy1am": 2,
+        "highRiskReportedBy1am": 2,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 10,
+        "wastedTrips": 11,
+        "stillOutside4am": 13,
+        "underCountsFixed": 5,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 2,
+        "highRiskReportedBy1am": 2,
+        "turnedAway": 47,
+        "avgWaitHighRiskMin": 12,
+        "wastedTrips": 34,
+        "stillOutside4am": 13,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 2,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 6,
+        "stillOutside4am": 2,
+        "underCountsFixed": 4,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 38,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 26,
+        "stillOutside4am": 3,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 3,
+      "nr": {
+        "highRiskInsideBy1am": 3,
+        "highRiskReportedBy1am": 3,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 20,
+        "wastedTrips": 9,
+        "stillOutside4am": 13,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 3,
+        "highRiskReportedBy1am": 3,
+        "turnedAway": 43,
+        "avgWaitHighRiskMin": 22,
+        "wastedTrips": 26,
+        "stillOutside4am": 11,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 4,
+      "nr": {
+        "highRiskInsideBy1am": 1,
+        "highRiskReportedBy1am": 2,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 75.33333333333333,
+        "wastedTrips": 8,
+        "stillOutside4am": 15,
+        "underCountsFixed": 1,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 1,
+        "highRiskReportedBy1am": 2,
+        "turnedAway": 53,
+        "avgWaitHighRiskMin": 78,
+        "wastedTrips": 27,
+        "stillOutside4am": 15,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 5,
+      "nr": {
+        "highRiskInsideBy1am": 4,
+        "highRiskReportedBy1am": 4,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 8,
+        "wastedTrips": 7,
+        "stillOutside4am": 4,
+        "underCountsFixed": 3,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 4,
+        "highRiskReportedBy1am": 4,
+        "turnedAway": 40,
+        "avgWaitHighRiskMin": 27,
+        "wastedTrips": 26,
+        "stillOutside4am": 4,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 6,
+      "nr": {
+        "highRiskInsideBy1am": 1,
+        "highRiskReportedBy1am": 1,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 15,
+        "wastedTrips": 10,
+        "stillOutside4am": 5,
+        "underCountsFixed": 2,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 1,
+        "highRiskReportedBy1am": 1,
+        "turnedAway": 43,
+        "avgWaitHighRiskMin": 16,
+        "wastedTrips": 31,
+        "stillOutside4am": 5,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 7,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 8,
+        "stillOutside4am": 0,
+        "underCountsFixed": 1,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 31,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 29,
+        "stillOutside4am": 0,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 8,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 9,
+        "stillOutside4am": 0,
+        "underCountsFixed": 2,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 31,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 25,
+        "stillOutside4am": 0,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 9,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 15.5,
+        "wastedTrips": 11,
+        "stillOutside4am": 12,
+        "underCountsFixed": 3,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 47,
+        "avgWaitHighRiskMin": 16.5,
+        "wastedTrips": 33,
+        "stillOutside4am": 10,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 10,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 15,
+        "wastedTrips": 11,
+        "stillOutside4am": 0,
+        "underCountsFixed": 2,
+        "wrongMerges": 1,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 23,
+        "avgWaitHighRiskMin": 19,
+        "wastedTrips": 32,
+        "stillOutside4am": 0,
+        "underCountsFixed": 0,
+        "wrongMerges": 1,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 11,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 6,
+        "stillOutside4am": 5,
+        "underCountsFixed": 2,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 26,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 22,
+        "stillOutside4am": 0,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 12,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 7,
+        "stillOutside4am": 0,
+        "underCountsFixed": 2,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 24,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 22,
+        "stillOutside4am": 0,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 13,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 5,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 215,
+        "wastedTrips": 10,
+        "stillOutside4am": 15,
+        "underCountsFixed": 2,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 5,
+        "turnedAway": 47,
+        "avgWaitHighRiskMin": 215,
+        "wastedTrips": 29,
+        "stillOutside4am": 15,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 14,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 3,
+        "wastedTrips": 11,
+        "stillOutside4am": 0,
+        "underCountsFixed": 3,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 20,
+        "avgWaitHighRiskMin": 4,
+        "wastedTrips": 26,
+        "stillOutside4am": 0,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 15,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 12,
+        "stillOutside4am": 8,
+        "underCountsFixed": 2,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 48,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 33,
+        "stillOutside4am": 8,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 16,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 9,
+        "stillOutside4am": 10,
+        "underCountsFixed": 2,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 39,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 32,
+        "stillOutside4am": 10,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 17,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 8,
+        "stillOutside4am": 12,
+        "underCountsFixed": 1,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 39,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 26,
+        "stillOutside4am": 10,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 18,
+      "nr": {
+        "highRiskInsideBy1am": 1,
+        "highRiskReportedBy1am": 1,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 23,
+        "wastedTrips": 12,
+        "stillOutside4am": 1,
+        "underCountsFixed": 1,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 1,
+        "highRiskReportedBy1am": 1,
+        "turnedAway": 33,
+        "avgWaitHighRiskMin": 38,
+        "wastedTrips": 29,
+        "stillOutside4am": 1,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 19,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 16,
+        "stillOutside4am": 1,
+        "underCountsFixed": 1,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 20,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 29,
+        "stillOutside4am": 1,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    },
+    {
+      "seed": 20,
+      "nr": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 0,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 10,
+        "stillOutside4am": 23,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      },
+      "base": {
+        "highRiskInsideBy1am": 0,
+        "highRiskReportedBy1am": 0,
+        "turnedAway": 54,
+        "avgWaitHighRiskMin": 0,
+        "wastedTrips": 31,
+        "stillOutside4am": 21,
+        "underCountsFixed": 0,
+        "wrongMerges": 0,
+        "escalations": 1
+      }
+    }
+  ],
+  "summary": [
+    {
+      "metric": "highRiskInsideBy1am",
+      "nrMean": 0.6,
+      "nrMin": 0,
+      "nrMax": 4,
+      "baseMean": 0.6,
+      "baseMin": 0,
+      "baseMax": 4
+    },
+    {
+      "metric": "highRiskReportedBy1am",
+      "nrMean": 0.9,
+      "nrMin": 0,
+      "nrMax": 5,
+      "baseMean": 0.9,
+      "baseMin": 0,
+      "baseMax": 5
+    },
+    {
+      "metric": "turnedAway",
+      "nrMean": 0,
+      "nrMin": 0,
+      "nrMax": 0,
+      "baseMean": 37.3,
+      "baseMin": 20,
+      "baseMax": 54
+    },
+    {
+      "metric": "avgWaitHighRiskMin",
+      "nrMean": 19.991666666666667,
+      "nrMin": 0,
+      "nrMax": 215,
+      "baseMean": 22.375,
+      "baseMin": 0,
+      "baseMax": 215
+    },
+    {
+      "metric": "wastedTrips",
+      "nrMean": 9.55,
+      "nrMin": 6,
+      "nrMax": 16,
+      "baseMean": 28.4,
+      "baseMin": 22,
+      "baseMax": 34
+    },
+    {
+      "metric": "stillOutside4am",
+      "nrMean": 6.95,
+      "nrMin": 0,
+      "nrMax": 23,
+      "baseMean": 6.35,
+      "baseMin": 0,
+      "baseMax": 21
+    },
+    {
+      "metric": "underCountsFixed",
+      "nrMean": 1.95,
+      "nrMin": 0,
+      "nrMax": 5,
+      "baseMean": 0,
+      "baseMin": 0,
+      "baseMax": 0
+    },
+    {
+      "metric": "wrongMerges",
+      "nrMean": 0.05,
+      "nrMin": 0,
+      "nrMax": 1,
+      "baseMean": 0.05,
+      "baseMin": 0,
+      "baseMax": 1
+    },
+    {
+      "metric": "escalations",
+      "nrMean": 1,
+      "nrMin": 1,
+      "nrMax": 1,
+      "baseMean": 1,
+      "baseMin": 1,
+      "baseMax": 1
+    }
+  ]
+}
