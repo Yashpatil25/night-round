@@ -9,13 +9,14 @@ import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from '
 import type { IConstruct } from 'constructs';
 import { auth } from './auth/resource';
 import { caseStart } from './functions/case-start/resource';
+import { dispatch } from './functions/dispatch/resource';
 import { data } from './data/resource';
 import { caseLifecycleChain } from './functions/lifecycle/machine';
 import { lifecycle } from './functions/lifecycle/resource';
 import { mutations } from './functions/mutations/resource';
 import { simulate } from './functions/simulate/resource';
 
-const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, caseStart });
+const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, caseStart, dispatch });
 
 // R1: every resource in every nested stack carries project=winter-hacks.
 Tags.of(backend.stack).add('project', 'winter-hacks');
@@ -91,6 +92,27 @@ const spotStream = new EventSourceMapping(sfStack, 'CaseStartOnNewSpot', {
   filters: [FilterCriteria.filter({ eventName: FilterRule.isEqual('INSERT'), dynamodb: { NewImage: { status: { S: FilterRule.isEqual('open') } } } })],
 });
 streamRead.applyBefore(spotStream);
+
+// Dispatcher (/core dispatch(), §4.3): runs when a spot becomes open (new, or reassigned) or a van becomes idle
+// ("I'm available", outcome recorded). Filtered in the Lambda service: its own writes (risk, holds, offers) never
+// match, so it can't trigger itself. It writes through dispatchSpot (AppSync) so onChange fires.
+const dispatchFn = backend.dispatch.resources.lambda;
+for (const model of ['Spot', 'Van', 'Shelter', 'Report']) {
+  tables[model].grantReadData(dispatchFn);
+  backend.dispatch.addEnvironment(`${model.toUpperCase()}_TABLE`, tables[model].tableName);
+}
+const becomes = (status: string) => [
+  FilterCriteria.filter({ eventName: FilterRule.isEqual('INSERT'), dynamodb: { NewImage: { status: { S: FilterRule.isEqual(status) } } } }),
+  FilterCriteria.filter({ eventName: FilterRule.isEqual('MODIFY'),
+    dynamodb: { OldImage: { status: { S: FilterRule.notEquals(status) } }, NewImage: { status: { S: FilterRule.isEqual(status) } } } }),
+];
+for (const [model, status] of [['Spot', 'open'], ['Van', 'idle']] as const) {
+  const read = tables[model].grantStreamRead(dispatchFn);
+  read.applyBefore(new EventSourceMapping(sfStack, `DispatchOn${model}`, {
+    target: dispatchFn, eventSourceArn: tables[model].tableStreamArn!, startingPosition: StartingPosition.LATEST,
+    batchSize: 10, retryAttempts: 2, filters: becomes(status),
+  }));
+}
 
 // Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
 backend.addOutput({ custom: { tables: tableNames, caseLifecycleArn: caseLifecycle.stateMachineArn } });

@@ -14,9 +14,10 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 | `recordOutcome` | `spotId, outcome` | **Conditional write** on the bed count: `held` / `checkedIn` never exceed capacity. |
 | `startReplay` | `date, seed, timeScale` | Starts a Live replay. |
 | `stopReplay` | — | Stops a Live replay. |
-| `caseStep` | `spotId, step, taskToken?` | **Pending approval (Vedansh, Vinayak).** Not for the app: IAM only, called by the Step Functions case lifecycle. `step`: `offer` \| `remind` \| `reassign` \| `await_outcome`. Returns a Change, so `onChange` pushes amber, reassignments and red to `/desk` and `/van`. |
+| `caseStep` | `spotId, step, taskToken?` | **Pending approval (Vedansh, Vinayak).** Not for the app: IAM only, called by the Step Functions case lifecycle. `step`: `queue` \| `red` \| `await_accept` \| `remind` \| `reassign` \| `await_outcome`. Returns a Change, so `onChange` pushes amber, reassignments and red to `/desk` and `/van`. |
+| `dispatchSpot` | `spotId, plan` (AWSJSON) | **Pending approval (Vedansh, Vinayak).** Not for the app: IAM only, called by the dispatcher Lambda (`/core` `dispatch()`) when a spot opens or a van becomes free. One spot's fresh risk, bed holds, `red_no_bed` alert and van offer, in one conditional transaction. Returns a Change (event kinds `offered`, `beds_held`, `red_no_bed`). |
 
-Every mutation returns a Change with `ok` and `code`. Codes so far: `OK`, `ALREADY_TAKEN`, `NOT_BLOCKED`, `NOT_FOUND`, `ALREADY_DONE`, `NO_BED`, `CONFLICT`. **New with the lifecycle, pending approval (Vedansh, Vinayak):** `NO_VAN` (no free van: the spot turns `red_no_van`), `NOT_OPEN` (the case was already offered or handled), `NOT_OFFERED` (amber/reassign came too late: the offer was already accepted), `BAD_STEP` (unknown step). The app only ever sees `NO_VAN` as `alert: red_no_van` on a spot.
+Every mutation returns a Change with `ok` and `code`. Codes so far: `OK`, `ALREADY_TAKEN`, `NOT_BLOCKED`, `NOT_FOUND`, `ALREADY_DONE`, `NO_BED`, `CONFLICT`. **New with the lifecycle, pending approval (Vedansh, Vinayak):** `NOT_OPEN` (the case was already offered or handled), `NOT_OFFERED` (amber/reassign came too late: the offer was already accepted), `BAD_STEP` (unknown step); `caseStep` also answers `OFFERED` / `ACCEPTED` when the case already moved on. With no free van the spot gets `alert: red_no_van` and waits: the dispatcher offers it as soon as a van becomes free.
 
 ## Queries
 | Name | Input | Result / rule |

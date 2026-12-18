@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { planOutcome, type ShelterBeds } from './beds';
+import { planHolds, planOutcome, type ShelterBeds } from './beds';
 
 const shelter = (over: Partial<ShelterBeds> = {}): ShelterBeds =>
   ({ id: 'NS099', capacity: 50, lastNightOccupied: 40, held: 3, checkedIn: 2, ...over });
@@ -68,4 +68,21 @@ test('inside with no hold shelter → NO_BED', () => {
 
 test('held never goes negative', () => {
   assert.throws(() => planOutcome([{ count: 1, heldBeds: 5, holdShelterId: 'NS099' }], map(shelter()), true));
+});
+
+test('planHolds: new holds add to held, moved holds release the old shelter, unchanged shelters are left out', () => {
+  const g = (id: string | null, beds: number) => ({ count: beds, heldBeds: beds, holdShelterId: id });
+  const s = map(shelter(), shelter({ id: 'NS113', held: 0, checkedIn: 0 }));
+  assert.deepEqual(planHolds([g(null, 0)], [g('NS099', 2)], s), [shelter({ held: 5 })]);
+  assert.deepEqual(planHolds([g('NS099', 2)], [g('NS113', 2)], s), [shelter({ held: 1 }), shelter({ id: 'NS113', held: 2, checkedIn: 0 })]);
+  assert.deepEqual(planHolds([g('NS099', 2)], [g('NS099', 2)], s), []);
+});
+
+test('planHolds: never past the estimated free beds; releasing always works', () => {
+  const g = (id: string, beds: number) => ({ count: beds, heldBeds: beds, holdShelterId: id });
+  const s = map(shelter()); // 50 − 40 = 10 free, 3 held + 2 in → room for 5 more
+  assert.deepEqual(planHolds([], [g('NS099', 5)], s), [shelter({ held: 8 })]);
+  assert.equal(planHolds([], [g('NS099', 6)], s), 'NO_BED');
+  assert.equal(planHolds([], [g('NS404', 1)], s), 'NO_BED', 'unknown shelter');
+  assert.deepEqual(planHolds([g('NS099', 3)], [], s), [shelter({ held: 0 })]);
 });
