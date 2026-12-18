@@ -3,8 +3,7 @@ import { test } from 'node:test';
 import { dispatch } from '../../../core/src/dispatch';
 import type { NightState } from '../../../core/src/state';
 import { straightLineTravel } from '../../../core/src/travel';
-import { COLD_BELOW_C } from '../../../core/src/risk';
-import { plans, tempNow, TEMP_UNAVAILABLE } from './handler';
+import { FALLBACK_TEMP_C, plans, tempNow, TEMP_UNAVAILABLE } from './handler';
 
 const t0 = '2026-12-18T17:00:00.000Z', now = '2026-12-18T17:05:00.000Z';
 const night = (vans: { id: string; km: number; status?: string }[]): NightState => ({
@@ -42,7 +41,7 @@ test('dispatcher plans: no idle van → the hold is still written, no offer; the
   assert.equal(plan.groups[0]!.heldBeds, 1);
 });
 
-test('temperature: Open-Meteo down with no last value → null (cold score off, run continues); then a reading is used and cached', async () => {
+test('temperature: Open-Meteo down with no last value → null (run continues at 5°C); then a reading is used and cached', async () => {
   const real = globalThis.fetch;
   let calls = 0;
   try {
@@ -55,9 +54,10 @@ test('temperature: Open-Meteo down with no last value → null (cold score off, 
   } finally {
     globalThis.fetch = real;
   }
-  // The fallback temperature: at COLD_BELOW_C the cold score is exactly 0, so dispatch still runs and scores the rest.
+  // The fallback: 5°C, so the cold still counts (+3 per °C below 10 → +15) and the desk is told what was assumed.
   const before = night([{ id: 'VA', km: 1 }]);
-  const r = await dispatch(before, now, straightLineTravel, COLD_BELOW_C);
-  assert.equal(r.state.spots[0]!.risk.cold, 0);
-  assert.ok(TEMP_UNAVAILABLE.startsWith('Temperature unavailable: cold score off'));
+  const r = await dispatch(before, now, straightLineTravel, FALLBACK_TEMP_C);
+  assert.equal(r.state.spots[0]!.risk.cold, 15);
+  assert.equal(r.offers.length, 1, 'the run still offers');
+  assert.equal(TEMP_UNAVAILABLE, 'Temperature unavailable: assuming 5°C');
 });

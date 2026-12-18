@@ -88,6 +88,7 @@ const spotStream = new EventSourceMapping(sfStack, 'CaseStartOnNewSpot', {
   eventSourceArn: tables.Spot.tableStreamArn!,
   startingPosition: StartingPosition.LATEST,
   batchSize: 10,
+  reportBatchItemFailures: true, // a failed start is retried on its own; the other new cases in its batch start anyway
   retryAttempts: 2, // shortcut: after 2 retries a start is dropped (logged); the spot stays open on the desk. Add a DLQ if it ever happens.
   filters: [FilterCriteria.filter({ eventName: FilterRule.isEqual('INSERT'), dynamodb: { NewImage: { status: { S: FilterRule.isEqual('open') } } } })],
 });
@@ -113,6 +114,9 @@ for (const [model, status] of [['Spot', 'open'], ['Van', 'idle']] as const) {
     batchSize: 10, retryAttempts: 2, filters: becomes(status),
   }));
 }
+
+// caseStep / dispatchSpot / deskNotice accept only these two roles (checked in the mutations Lambda, on top of the schema rule).
+backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn].map((fn) => fn.role!.roleName).join(','));
 
 // Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
 backend.addOutput({ custom: { tables: tableNames, caseLifecycleArn: caseLifecycle.stateMachineArn } });

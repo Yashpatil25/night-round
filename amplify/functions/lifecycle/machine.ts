@@ -1,4 +1,4 @@
-import { Choice, Condition, IntegrationPattern, JsonPath, Pass, Succeed, TaskInput, Timeout, type IChainable } from 'aws-cdk-lib/aws-stepfunctions';
+import { Choice, Condition, Fail, IntegrationPattern, JsonPath, Pass, Succeed, TaskInput, Timeout, type IChainable } from 'aws-cdk-lib/aws-stepfunctions';
 import { LambdaInvoke } from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import type { Construct } from 'constructs';
@@ -40,9 +40,19 @@ export function caseLifecycleChain(scope: Construct, fn: IFunction): IChainable 
   planStep.next(queue);
   queue.addCatch(red, { errors: ['States.Timeout'], resultPath: '$.err' }).next(routed);
   red.addCatch(leftWithOperator, { errors: ['States.Timeout'], resultPath: '$.err' }).next(routed);
-  awaitAccept.addCatch(remind, { errors: ['States.Timeout'], resultPath: '$.err' }).next(awaitOutcome);
+  // AwaitAccept resumes with the crew's 'accepted', or at once with where the case stands. NOT_OPEN means the offer is
+  // gone (the spot is open again, or closed): queue again; for a closed spot Queue answers NOT_OPEN and the run ends.
+  awaitAccept.addCatch(remind, { errors: ['States.Timeout'], resultPath: '$.err' })
+    .next(new Choice(scope, 'Reopened?').when(Condition.stringEquals('$.r.result', 'NOT_OPEN'), planStep).otherwise(awaitOutcome));
   remind.addCatch(reassign, { errors: ['States.Timeout'], resultPath: '$.err' }).next(awaitOutcome); // accepted during amber
   reassign.next(new Choice(scope, 'Reassigned?').when(Condition.stringEquals('$.r.code', 'OK'), planStep).otherwise(awaitOutcome));
   awaitOutcome.addCatch(done, { errors: ['States.Timeout'], resultPath: '$.err' }).next(done);
-  return new Pass(scope, 'Start', { parameters: { 'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale' } }).next(planStep);
+
+  // A step that throws (AppSync error, transaction conflicts that never settle) puts the case back in the queue instead of
+  // ending its run. At most 3 times, so a lasting bug can't loop through the 4,000 free transitions.
+  const stepFailed = new Pass(scope, 'StepFailed', { parameters: { 'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', 'fails.$': 'States.MathAdd($.fails, 1)' } });
+  stepFailed.next(new Choice(scope, 'TryAgain?').when(Condition.numberLessThanEquals('$.fails', 3), planStep)
+    .otherwise(new Fail(scope, 'GaveUp', { error: 'StepFailed', cause: 'a lifecycle step failed 4 times; the case stays on the desk with the operator' })));
+  for (const s of [queue, red, awaitAccept, remind, reassign, awaitOutcome]) s.addCatch(stepFailed, { errors: ['States.TaskFailed'], resultPath: '$.err' });
+  return new Pass(scope, 'Start', { parameters: { 'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', fails: 0 } }).next(planStep);
 }

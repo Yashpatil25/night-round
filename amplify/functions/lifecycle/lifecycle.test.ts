@@ -39,40 +39,50 @@ test('CHANGE selects every field of the row types, so onChange subscribers never
   }
 });
 
-// The real state machine, rendered to ASL and walked with each task stubbed: a result, or 'timeout' (follows the Catch).
+// The real state machine, rendered to ASL and walked with each task stubbed: a result, 'timeout' or 'fail' (follows the Catch).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type J = any;
-function walk(stub: (state: string, nth: number) => J | 'timeout') {
+function asl() {
   const stack = new Stack();
   const chain = caseLifecycleChain(stack, LambdaFn.fromFunctionArn(stack, 'Fn', 'arn:aws:lambda:ap-southeast-2:123456789012:function:x'));
-  const asl = new StateGraph(chain.startState, 'test').toGraphJson() as { StartAt: string; States: Record<string, J> };
+  return new StateGraph(chain.startState, 'test').toGraphJson() as { StartAt: string; States: Record<string, J> };
+}
+function walk(stub: (state: string, nth: number) => J | 'timeout' | 'fail') {
+  const machine = asl();
   const at = (o: J, p: string) => p.slice(2).split('.').reduce((x, k) => x?.[k], o); // JSONPath '$.a.b' only
   const set = (o: J, p: string, v: J) => ({ ...o, [p.slice(2)]: v }); // ResultPath '$.x' only
-  let name = asl.StartAt, data: J = { spotId: 'S', timeScale: 1 / 60 };
+  let name = machine.StartAt, data: J = { spotId: 'S', timeScale: 1 / 60 };
   const path: string[] = [], seen: Record<string, number> = {};
-  for (let i = 0; i < 100 && asl.States[name].Type !== 'Succeed'; i++) {
-    const s = asl.States[name];
+  const value = (v: string) => { // a path, or States.MathAdd($.x, n)
+    const m = /^States\.MathAdd\((\$[\w.]+), (-?\d+)\)$/.exec(v);
+    return m ? at(data, m[1]!) + Number(m[2]) : at(data, v);
+  };
+  const matches = (c: J) => c.StringEquals !== undefined ? at(data, c.Variable) === c.StringEquals : at(data, c.Variable) <= c.NumericLessThanEquals;
+  for (let i = 0; i < 100 && !['Succeed', 'Fail'].includes(machine.States[name].Type); i++) {
+    const s = machine.States[name];
     path.push(name);
     seen[name] = (seen[name] ?? 0) + 1;
     if (s.Type === 'Task') {
       const out = name === 'Plan' ? plan(60, 1 / 60) : stub(name, seen[name]);
-      if (out === 'timeout') {
-        const c = s.Catch.find((x: J) => x.ErrorEquals.includes('States.Timeout'));
-        data = set(data, c.ResultPath, { Error: 'States.Timeout' });
+      if (out === 'timeout' || out === 'fail') {
+        const error = out === 'timeout' ? 'States.Timeout' : 'States.TaskFailed';
+        const c = s.Catch.find((x: J) => x.ErrorEquals.includes(error));
+        assert.ok(c, `${name} has no Catch for ${error}`);
+        data = set(data, c.ResultPath, { Error: error });
         name = c.Next;
         continue;
       }
       data = set(data, s.ResultPath, out);
     }
-    if (s.Type === 'Pass') data = Object.fromEntries(Object.entries(s.Parameters as Record<string, string>).map(([k, v]) => k.endsWith('.$') ? [k.slice(0, -2), at(data, v)] : [k, v]));
-    name = s.Type !== 'Choice' ? s.Next : s.Choices.find((c: J) => at(data, c.Variable) === c.StringEquals)?.Next ?? s.Default;
+    if (s.Type === 'Pass') data = Object.fromEntries(Object.entries(s.Parameters as Record<string, J>).map(([k, v]) => k.endsWith('.$') ? [k.slice(0, -2), value(v)] : [k, v]));
+    name = s.Type !== 'Choice' ? s.Next : s.Choices.find(matches)?.Next ?? s.Default;
   }
   return { path, end: name };
 }
 
 test('no free van: red after the queue timeout, then offered the moment the dispatcher has a van (no polling)', () => {
   const { path, end } = walk((st) => (st === 'Queue' ? 'timeout' : st === 'Red' ? { result: 'OFFERED' } : { result: 'accepted' }));
-  assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Red', 'Offered?', 'AwaitAccept', 'AwaitOutcome']);
+  assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Red', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome']);
   assert.equal(end, 'Done');
 });
 
@@ -86,8 +96,30 @@ test('silent van: amber, reassigned, queued again, the next van accepts', () => 
   const { path, end } = walk((st, nth) =>
     st === 'Queue' ? { result: 'OFFERED' } : st === 'AwaitAccept' && nth === 1 ? 'timeout' : st === 'Remind' ? 'timeout' : st === 'Reassign' ? { code: 'OK' } : { result: 'accepted' });
   assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Remind', 'Reassign', 'Reassigned?',
-    'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'AwaitOutcome']);
+    'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome']);
   assert.equal(end, 'Done');
+});
+
+test('offer gone while waiting for the crew (spot open again): back to Plan and the queue, not AwaitOutcome → ALREADY_DONE', () => {
+  const { path, end } = walk((st, nth) =>
+    st === 'Queue' ? { result: 'OFFERED' } : st === 'AwaitAccept' && nth === 1 ? { result: 'NOT_OPEN' } : { result: 'accepted' });
+  assert.deepEqual(path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome']);
+  assert.equal(end, 'Done');
+});
+
+test('a step that throws (e.g. conflicts that never settle) sends the case back to Plan, at most 3 times, then fails visibly', () => {
+  const once = walk((st, nth) => (st === 'AwaitAccept' && nth === 1 ? 'fail' : st === 'Queue' ? { result: 'OFFERED' } : { result: 'accepted' }));
+  assert.deepEqual(once.path, ['Start', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'StepFailed', 'TryAgain?', 'Plan', 'Queue', 'Offered?', 'AwaitAccept', 'Reopened?', 'AwaitOutcome']);
+  assert.equal(once.end, 'Done');
+
+  const always = walk((st) => (st === 'Queue' ? 'fail' : {}));
+  assert.equal(always.path.filter((s) => s === 'Plan').length, 4, 'the first try + 3 more');
+  assert.equal(always.end, 'GaveUp');
+  // Every task but Plan (which only reads) has the catch.
+  for (const [name, s] of Object.entries(asl().States)) {
+    if (s.Type !== 'Task' || name === 'Plan') continue;
+    assert.equal(s.Catch.find((c: J) => c.ErrorEquals.includes('States.TaskFailed'))?.Next, 'StepFailed', name);
+  }
 });
 
 // ---- Integration (yashdev only)
@@ -166,8 +198,9 @@ test('live on yashdev: dispatcher offers + holds the bed → amber → reassign 
   await until('offered to van B as soon as it is free', async () => (await get('Spot', spotId)).vanId === vanB);
   assert.equal((await get('Spot', spotId)).alert, 'none');
   await until('waiting for van B to accept', async () => typeof (await get('Spot', spotId)).taskToken === 'string');
-  assert.equal((await m.acceptOffer(spotId, vanB, false)).code, 'OK');
-  await until('execution waiting for the outcome', async () => typeof (await get('Spot', spotId)).taskToken === 'string');
+  const acceptToken = (await get('Spot', spotId)).taskToken;
+  assert.equal((await m.acceptOffer(spotId, vanB, false)).code, 'OK'); // resumes the token it re-reads after winning
+  await until('execution waiting for the outcome (a new token)', async () => { const k = (await get('Spot', spotId)).taskToken; return typeof k === 'string' && k !== acceptToken; });
   assert.equal((await m.recordOutcome(spotId, 'not_found')).code, 'OK');
   assert.equal((await get('Shelter', shelterId)).held, 0, 'not found: the held bed is released');
   await until('execution SUCCEEDED', async () => (await sfn.send(new DescribeExecutionCommand({ executionArn }))).status === 'SUCCEEDED');

@@ -91,7 +91,7 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
         TableName: T.spot,
         Key: { id: spotId },
         ConditionExpression: '#s = :offered AND vanId = :van',
-        UpdateExpression: 'SET #s = :assigned, alert = :none, statusLine = :line, version = version + :one, updatedAt = :t REMOVE taskToken',
+        UpdateExpression: 'SET #s = :assigned, alert = :none, statusLine = :line, version = version + :one, updatedAt = :t',
         ExpressionAttributeNames: S,
         ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':assigned': 'assigned', ':none': 'none', ':line': `Van ${vanId} is on the way.`, ':one': 1, ':t': t },
       },
@@ -109,7 +109,9 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
     { Put: { TableName: T.event, Item: event } },
   ]);
   if (r !== 'ok') return fail('ALREADY_TAKEN');
-  await resume(spot.taskToken, 'accepted');
+  // The token is read after the win, not before: Remind may have parked a new one in between, and none can be parked
+  // once the spot is assigned (Remind needs `offered`), so this is the task that is waiting now.
+  await resume((await get(T.spot, spotId))?.taskToken, 'accepted');
   return changed(event, { spotId, vanId });
 }
 
@@ -356,6 +358,10 @@ export function spotDispatchUpdate(a: { p: DispatchPlan; alert: string; t: strin
   };
 }
 
+/** Only the no-bed bit of the alert is the dispatcher's; amber and red_no_van belong to the lifecycle. An offer clears them. */
+export const dispatchAlert = (p: DispatchPlan, was: string) =>
+  p.offer ? 'none' : p.alert === 'red_no_bed' ? 'red_no_bed' : was === 'red_no_bed' ? 'none' : was;
+
 /**
  * One spot's dispatch result in one transaction: fresh risk, bed holds (shelter counts), the no-bed alert, the van offer.
  * Every row is checked against what the dispatcher saw, so a stale plan changes nothing (CONFLICT) and the next
@@ -373,8 +379,7 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
     const held = holdsChange ? planHolds(before, p.groups, shelters) : [];
     if (held === 'NO_BED') return fail('NO_BED');
 
-    // Only the no-bed bit of the alert is the dispatcher's; amber and red_no_van belong to the lifecycle. An offer clears them.
-    const alert = p.offer ? 'none' : p.alert === 'red_no_bed' ? 'red_no_bed' : spot.alert === 'red_no_bed' ? 'none' : (spot.alert as string);
+    const alert = dispatchAlert(p, spot.alert as string);
     const bump = !!p.offer || holdsChange || alert !== spot.alert;
     const t = new Date().toISOString();
     const night = spot.night as string;
@@ -416,10 +421,23 @@ export async function deskNotice(night: string, text: string): Promise<Change> {
 }
 
 type Args = { spotId?: string; vanId?: string; outcome?: Outcome; step?: string; taskToken?: string; plan?: unknown; night?: string; text?: string };
-// Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName).
-type AmplifyEvent = { fieldName: string; arguments: Args };
+type Identity = { userArn?: string; cognitoIdentityPoolId?: string | null; cognitoIdentityId?: string | null; claims?: unknown } | null | undefined;
+// Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName), and identity is $ctx.identity.
+type AmplifyEvent = { fieldName: string; arguments: Args; identity?: Identity };
+
+const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice']);
+/**
+ * Defence in depth for the IAM-only mutations: the empty step-functions-only group must never be the only guard, and
+ * Amplify's IAM rule lets in any IAM caller in the account. Only the lifecycle and dispatch Lambdas' own roles pass
+ * (BACKEND_ROLES, set in backend.ts); no Cognito user, identity-pool role or API key.
+ */
+export function fromBackend(id: Identity, roles = (process.env.BACKEND_ROLES ?? '').split(',').filter(Boolean)): boolean {
+  const role = id?.userArn?.match(/:assumed-role\/([^/]+)\//)?.[1];
+  return !!role && roles.includes(role) && !id!.cognitoIdentityPoolId && !id!.cognitoIdentityId && id!.claims === undefined;
+}
 
 export const handler = async (event: AmplifyEvent): Promise<Change> => {
+  if (BACKEND_ONLY.has(event.fieldName) && !fromBackend(event.identity)) throw new Error(`Unauthorized: ${event.fieldName} is for the backend only`);
   const a = event.arguments;
   switch (event.fieldName) {
     case 'acceptOffer': return acceptOffer(a.spotId!, a.vanId!, false);

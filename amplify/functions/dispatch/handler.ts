@@ -1,7 +1,6 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { dispatch, type Offer } from '../../../core/src/dispatch';
-import { COLD_BELOW_C } from '../../../core/src/risk';
 import type { NightState } from '../../../core/src/state';
 import { straightLineTravel } from '../../../core/src/travel';
 import { appsync, CHANGE } from '../lifecycle/handler';
@@ -11,7 +10,9 @@ import type { DispatchPlan } from '../mutations/handler';
 // becomes idle. Which record fired doesn't matter: every night with an open spot gets one dispatch() pass.
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const DESK_NOTICE = `mutation DeskNotice($night: String!, $text: String!) { deskNotice(night: $night, text: $text) { ${CHANGE} } }`;
-export const TEMP_UNAVAILABLE = 'Temperature unavailable: cold score off. Risk scores leave out the cold until the weather service answers again.';
+// With no reading at all, assume a cold Delhi night rather than none: 5°C still scores the cold (+15), so risk isn't understated.
+export const FALLBACK_TEMP_C = 5;
+export const TEMP_UNAVAILABLE = `Temperature unavailable: assuming ${FALLBACK_TEMP_C}°C`;
 const DISPATCH_SPOT = `mutation DispatchSpot($spotId: ID!, $plan: AWSJSON!) { dispatchSpot(spotId: $spotId, plan: $plan) { ${CHANGE} } }`;
 type Item = Record<string, unknown>;
 
@@ -29,7 +30,7 @@ async function scan(table: string): Promise<Item[]> {
 
 // shortcut: Delhi's current temperature (Open-Meteo, keyless) for every night, Live replays included. startReplay must
 // pass its night's archived hourly temperatures instead (see shared/api.md). On an outage the last value is kept;
-// with none, null: the run still dispatches, with the cold score off, and the desk is told.
+// with none, null: the run still dispatches at FALLBACK_TEMP_C, and the desk is told.
 let temp: { c: number; at: number } | undefined;
 export async function tempNow(): Promise<number | null> {
   if (temp && Date.now() - temp.at < 30 * 60e3) return temp.c;
@@ -72,7 +73,7 @@ export const handler = async () => {
     if (!nights.length) return;
     const now = new Date().toISOString();
     const measured = await tempNow();
-    const tempC = measured ?? COLD_BELOW_C; // at the threshold the cold score is exactly 0
+    const tempC = measured ?? FALLBACK_TEMP_C;
     let state = { vans, shelters } as unknown as Pick<NightState, 'vans' | 'shelters'>;
     let conflict = false;
     for (const night of nights) {
