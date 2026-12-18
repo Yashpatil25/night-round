@@ -29,6 +29,8 @@ for (const model of ['Spot', 'Van', 'Shelter', 'Event', 'Report']) {
   backend.mutations.addEnvironment(`${model.toUpperCase()}_TABLE`, tables[model].tableName);
   tableNames[model] = tables[model].tableName;
 }
+// getStatus queries the Report table by statusToken: Amplify's table grants above don't cover its indexes.
+backend.mutations.resources.lambda.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:Query'], resources: [`${tables.Report.tableArn}/index/*`] }));
 // simulateNight/compareNights: read shelters, and cache results in their own table (not an
 // Amplify model, so it is never exposed through AppSync). On-demand; edited results expire via TTL.
 const simLambda = backend.simulate.resources.lambda;
