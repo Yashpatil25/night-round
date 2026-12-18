@@ -16,7 +16,10 @@ test('recordPickup counts: one whole number 0–20 per group, in order (BAD_COUN
   const gs = [group('woman', 1, 'W'), group('family', 3, 'F')];
   assert.equal(badCounts([1, 2], gs), false);
   assert.equal(badCounts([0, 20], gs), false);
+  assert.equal(badCounts([0, 2], gs), false, 'one group not there is fine');
   for (const bad of [[1], [1, 2, 3], [1, 21], [1, -1], [1, 1.5], [1, '2'], null, 'x']) assert.equal(badCounts(bad, gs), true, JSON.stringify(bad));
+  assert.equal(badCounts([0, 0], gs), true, 'nobody at all: the crew records not_found instead');
+  assert.equal(badCounts([], []), true, 'no groups, no people');
 });
 
 test('pickup, fewer people: the family of 3 is 2 → 1 family bed released, 2 ride', () => {
@@ -26,7 +29,7 @@ test('pickup, fewer people: the family of 3 is 2 → 1 family bed released, 2 ri
   assert.equal(p.text, 'Jama Masjid gate 1: picked up 2 people. Crew found 2, not 3. 1 bed released.');
 });
 
-test('pickup, nobody in a group: its whole hold is released', () => {
+test('pickup, nobody in one group: its whole hold is released', () => {
   const p = pickupPlan(spot([group('woman', 1, 'W'), group('man', 1, 'M1')]), [shelter('W', 'women', 5, 1), shelter('M1', 'men', 5, 1)], [1, 0]);
   assert.equal(heldAt(p, 'M1'), 0);
   assert.equal(p.groups[1]!.holdShelterId, undefined);

@@ -253,9 +253,11 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
 // ---- The crew's count (recordPickup) and the operator's "These are different people" (splitGroup).
 
 export const MAX_COUNT = 20;
-/** BAD_COUNTS unless there is one whole number 0–MAX_COUNT per group, in spot.groups order. */
+/** BAD_COUNTS unless there is one whole number 0–MAX_COUNT per group, in spot.groups order, and at least one person:
+ * nobody there is the not_found outcome (recordOutcome), not a pickup. */
 export const badCounts = (counts: unknown, groups: unknown[]) =>
-  !Array.isArray(counts) || counts.length !== groups.length || counts.some((n) => !Number.isInteger(n) || n < 0 || n > MAX_COUNT);
+  !Array.isArray(counts) || counts.length !== groups.length || counts.some((n) => !Number.isInteger(n) || n < 0 || n > MAX_COUNT)
+  || !counts.some((n) => n > 0);
 
 /**
  * The pickup, pure (/core crewCount on this spot and every shelter): fewer people release beds, more people get extra
