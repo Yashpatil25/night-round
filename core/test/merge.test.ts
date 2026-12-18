@@ -21,12 +21,13 @@ function report(
   t: string,
   category: Category,
   count = 1,
-  opts: { at?: { lat: number; lng: number }; elderly?: boolean } = {},
+  opts: { at?: { lat: number; lng: number }; elderly?: boolean; night?: string } = {},
 ): Report {
   const at = opts.at ?? JAMA_MASJID_GATE_1;
   seq += 1;
   return {
     id: `r${seq}`,
+    night: opts.night ?? NIGHT,
     t,
     lat: at.lat,
     lng: at.lng,
@@ -137,10 +138,12 @@ describe('addReport', () => {
 
   it('spot ids carry the night key, so nights and replays never collide', () => {
     const a = run([report(at('23:30'), 'woman'), report(at('23:31'), 'man', 1, { at: offset(JAMA_MASJID_GATE_1, 500) })]);
-    const b = run([report(at('23:30'), 'woman')], emptyState('replay-2026-01-06-s7'));
+    const b = run([report(at('23:30'), 'woman', 1, { night: 'replay-2026-01-06-s7' })], emptyState('replay-2026-01-06-s7'));
     expect(a.state.spots.map((s) => s.id)).toEqual([spotId(NIGHT, 1), spotId(NIGHT, 2)]);
     expect(a.state.spots.map((s) => s.id)).toEqual(['2026-01-06:spot-1', '2026-01-06:spot-2']);
     expect(b.state.spots[0]!.id).toBe('replay-2026-01-06-s7:spot-1');
+    expect(b.state.spots[0]!.night).toBe('replay-2026-01-06-s7');
+    expect(a.state.spots.every((s) => s.night === NIGHT)).toBe(true);
     expect(a.state.night).toBe(NIGHT);
     expect(() => emptyState('')).toThrow();
   });
@@ -209,6 +212,8 @@ describe('invalid input never merges (PR #5 review)', () => {
     ['count 1.5', (r) => ({ ...r, count: 1.5 }), /count 1.5/],
     ['an unknown category', (r) => ({ ...r, category: 'dog' as Report['category'] }), /category "dog"/],
     ['an empty id', (r) => ({ ...r, id: '' }), /id must be/],
+    ['a missing night', (r) => ({ ...r, night: '' }), /night must be a non-empty string/],
+    ['another night', (r) => ({ ...r, night: '2026-01-07' }), /is for night "2026-01-07", not "2026-01-06"/],
     ['a missing flag', (r) => ({ ...r, flags: { ...r.flags, injured: undefined as unknown as boolean } }), /flags.injured/],
   ])('rejects %s with a clear error, before touching state', (_, mutate, message) => {
     const start = run([base()]).state;

@@ -24,6 +24,7 @@ export function validateReport(r: Report): void {
     throw new Error(`addReport: invalid report ${JSON.stringify(r?.id)}: ${why}`);
   };
   if (typeof r?.id !== 'string' || r.id === '') bad('id must be a non-empty string');
+  if (typeof r.night !== 'string' || r.night === '') bad('night must be a non-empty string (e.g. "2026-01-06")');
   if (typeof r.t !== 'string' || !Number.isFinite(Date.parse(r.t))) bad(`t ${JSON.stringify(r.t)} is not a valid time`);
   if (!Number.isFinite(r.lat) || r.lat < -90 || r.lat > 90) bad(`lat ${r.lat} is not a valid latitude`);
   if (!Number.isFinite(r.lng) || r.lng < -180 || r.lng > 180) bad(`lng ${r.lng} is not a valid longitude`);
@@ -87,12 +88,16 @@ export function addReport(
   report: Report,
 ): { state: NightState; spotId: string; merged: MergeResult } {
   validateReport(report);
+  if (report.night !== state.night) {
+    throw new Error(`addReport: report ${JSON.stringify(report.id)} is for night ${JSON.stringify(report.night)}, not ${JSON.stringify(state.night)}`);
+  }
   const target = findSpot(state.spots, report);
 
   if (!target) {
     const spot: Spot = {
       // Ids count spots, so spots must never be removed from state.spots (finished ones only change status).
       id: spotId(state.night, state.spots.length + 1),
+      night: state.night,
       lat: report.lat,
       lng: report.lng,
       place: report.place,

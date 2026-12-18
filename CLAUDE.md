@@ -400,7 +400,7 @@ export interface TravelTimes { minutes(from: [number, number], to: [number, numb
 ```
 
 ### 6.3 Core functions (`/core`, owned by A, pure and deterministic, no I/O)
-`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId) → state` · `+ `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → {released, extraBooked}` · `simulate(night, 'nr'|'base') → Metrics` · `generateNight(seed, config) → Report[]`
+`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId) → state` · `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → {released, extraBooked}` · `simulate(night, 'nr'|'base') → Metrics` · `generateNight(seed, config) → Report[]`
 
 ### 6.4 API (Amplify Data / AppSync; owned by B, documented in `shared/api.md`)
 - **Mutations:**
@@ -614,7 +614,7 @@ Read CLAUDE.md fully (v2). I am <NAME>, role C (Frontend, data and video). Follo
 ---
 
 ## 16. Changelog
-- **v2.3.1 (17 Dec, 17:00):** `acceptOffer` checks status + vanId (matches the code); `risk(spot, tempC, now, reports)`; a single non-author approval is enough when only one teammate is available (R7); lockfile + integration-test note (§7 B).
+- **v2.3.1 (17 Dec, 17:00):** `acceptOffer` checks status + vanId (matches the code); `risk(spot, reports, tempC, now)`; a single non-author approval is enough when only one teammate is available (R7); lockfile + integration-test note (§7 B).
 - **v2.3 (17 Dec, 16:45):** roles and roster filled in (A = Vedansh, B = Yash, C = Vinayak); the absence rule (R7); keyword list v2 + precedence (§4.10); group-level 30-min merge window + rejecting invalid reports (§4.1); risk is derived data (no version bump, no NaN) (§4.2); `Event` → `DeskEvent`, the `night` field, `listEvents` (§6.2–6.4); `acceptOffer` as a DynamoDB transaction with retry; writes through AppSync + an `onChange` subscription; replay is Lambda-only (§6.5); public `simulateNight` limited to precomputed seeds (no WAF); root files owned by B + the lockfile overrides; this team's AWS setup (R5); Vinayak away until Fri morning (§7).
 - **v2.2 (17 Dec, 12:50):** added **R9: official rules compliance** (from the rules page dated 16 Dec): verification timing for the fast track, naming every member, credits & licences, the submission checklist, a named submitter.
 - **v2.1 (17 Dec, 12:45):** added **R8: AWS is mandatory and visible.** `/replay` now calls the `simulateNight` Lambda (no browser-only demo path), Amplify Hosting is P0, there's a "How this runs on AWS" panel, `docs/aws-proof/`, and at least 30 s of AWS in the video.

@@ -36,7 +36,7 @@ function report(t: string, category: Category, count = 1, o: { elderly?: boolean
   seq += 1;
   const p = o.at ?? GATE_1;
   return {
-    id: `r${seq}`, t, lat: p.lat, lng: p.lng, place: 'Jama Masjid Gate 1', category, count,
+    id: `r${seq}`, night: NIGHT, t, lat: p.lat, lng: p.lng, place: 'Jama Masjid Gate 1', category, count,
     flags: { elderly: o.elderly ?? false, injured: false, intoxicated: false, noBlanket: false },
     statusToken: `tok${seq}`, synthetic: true,
   };
@@ -354,5 +354,12 @@ describe('holds properties', () => {
         expect(sp.alert === 'red_no_bed').toBe(sp.groups.some((g) => g.heldBeds < g.count));
       }
     }
+  });
+});
+
+describe('night (shared types v2.3, #4)', () => {
+  it('spots made from the fixtures carry the night, and their ids are night-scoped', () => {
+    const s = holdBeds(night([report(at('23:30'), 'man')]), `${NIGHT}:spot-1`).state;
+    expect(s.spots[0]).toMatchObject({ id: `${NIGHT}:spot-1`, night: NIGHT });
   });
 });

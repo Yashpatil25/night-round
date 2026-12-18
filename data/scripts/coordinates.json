@@ -1,0 +1,102 @@
+{
+  "source": "OpenStreetMap Nominatim search (nominatim.openstreetmap.org), looked up 17 Dec 2026. Data © OpenStreetMap contributors, ODbL.",
+  "precision": "Landmark-level: DUSIB publishes no addresses, so each point is the landmark the shelter is named after.",
+  "landmarks": {
+    "jama-masjid": {
+      "lat": 28.65068,
+      "lng": 77.23296,
+      "query": "Jama Masjid",
+      "osm": "relation/3926057",
+      "osmName": "Jama Masjid",
+      "note": "Jama Masjid (place of worship)"
+    },
+    "lahori-gate": {
+      "lat": 28.65684,
+      "lng": 77.21853,
+      "query": "Lahori Gate",
+      "osm": "node/2702748543",
+      "osmName": "Lahori Gate",
+      "note": "Lahori Gate, Naya Bazaar / Sadar Bazar (the market gate by Khari Baoli, not Red Fort's Lahori Gate)"
+    },
+    "fatehpuri": {
+      "lat": 28.65664,
+      "lng": 77.22263,
+      "query": "Fatehpuri Masjid",
+      "osm": "way/44141648",
+      "osmName": "Fatehpuri Masjid",
+      "note": "Fatehpuri Masjid"
+    },
+    "old-delhi-railway-station": {
+      "lat": 28.66093,
+      "lng": 77.22765,
+      "query": "Old Delhi Railway Station, Delhi",
+      "osm": "node/913095905",
+      "osmName": "Delhi Junction",
+      "note": "Delhi Junction (Old Delhi Railway Station)"
+    },
+    "kashmere-gate": {
+      "lat": 28.66681,
+      "lng": 77.22905,
+      "query": "Kashmere Gate, Delhi",
+      "osm": "way/265818322",
+      "osmName": "Kashmiri Gate",
+      "note": "Kashmere Gate (monument)"
+    },
+    "delhi-gate": {
+      "lat": 28.64121,
+      "lng": 77.24056,
+      "query": "Delhi Gate",
+      "osm": "way/973086054",
+      "osmName": "Delhi Gate",
+      "note": "Delhi Gate (monument), Netaji Subhash Marg"
+    },
+    "paharganj": {
+      "lat": 28.6415,
+      "lng": 77.21406,
+      "query": "Paharganj",
+      "osm": "node/410058536",
+      "osmName": "Paharganj",
+      "note": "Paharganj (neighbourhood centre)"
+    },
+    "yamuna-bazar": {
+      "lat": 28.662,
+      "lng": 77.23938,
+      "query": "Yamuna Bazar",
+      "osm": "node/938534485",
+      "osmName": "Yamuna Bazar",
+      "note": "Yamuna Bazar, Hanuman Mandir flyover (where the Hanuman Mandir is)"
+    },
+    "jhandewalan": {
+      "lat": 28.64432,
+      "lng": 77.19992,
+      "query": "Jhandewalan",
+      "osm": "node/6539894849",
+      "osmName": "Jhandewalan",
+      "note": "Jhandewalan (metro station, Link Road)"
+    },
+    "kabir-basti": {
+      "lat": 28.67266,
+      "lng": 77.20811,
+      "query": "Kabir Basti, Delhi",
+      "osm": "relation/3860515",
+      "osmName": "Kabir Basti",
+      "note": "Kabir Basti (neighbourhood), near Subzi Mandi"
+    },
+    "usmanpur": {
+      "lat": 28.68616,
+      "lng": 77.25071,
+      "query": "Usmanpur",
+      "osm": "node/11183839897",
+      "osmName": "Mata Village Usmanpur",
+      "note": "Usmanpur village (approximate for Pushta Usmanpur, ~1 km)"
+    },
+    "daryaganj": {
+      "lat": 28.64609,
+      "lng": 77.24305,
+      "query": "Daryaganj",
+      "osm": "relation/3579416",
+      "osmName": "Daryaganj",
+      "note": "Daryaganj (neighbourhood centre; approximate for Parda Bagh)"
+    }
+  }
+}
