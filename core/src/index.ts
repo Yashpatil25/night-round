@@ -9,6 +9,7 @@ export {
   validateReport,
   MERGE_RADIUS_M,
   MERGE_WINDOW_MIN,
+  GROUP_RADIUS_M,
   type MergeResult,
 } from './merge';
 export { risk, rescore, isHighRisk, showCall112, HIGH_RISK } from './risk';

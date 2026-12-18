@@ -226,10 +226,12 @@ describe('generateNight: scripted moments on the reference night (§5, §9, §16
 });
 
 describe('wrong merges over 20 seeds (§9 target: 0)', () => {
-  // Measured, not a goal: strangers with the same description within 150 m and 30 min are merged by design
-  // (§4.1). Over 20 reference nights that happens 14 times in 780 groups; the crew count on arrival is the safety net.
-  // If this number changes, the generator or the merge rule changed: update it here and in docs/NOTES.md, honestly.
-  it('is 14 wrong and 7 missed merges in 780 groups', () => {
+  // Measured, not a goal. Strangers with the same description, the same flags, within 75 m of each other and
+  // 30 min can't be told apart from the reports alone, so they are still merged (§4.1). Over 20 reference nights
+  // that happens 3 times in 780 groups (14 before the group radius + flag match); the crew count on arrival is
+  // the safety net. If this number changes, the generator or the merge rule changed: update it here and in
+  // docs/NOTES.md, honestly.
+  it('is 3 wrong and 8 missed merges in 780 groups', () => {
     let wrong = 0;
     let missed = 0;
     let groups = 0;
@@ -240,7 +242,7 @@ describe('wrong merges over 20 seeds (§9 target: 0)', () => {
       missed += a.missedMerges;
       groups += g.truth.length;
     }
-    expect({ wrong, missed, groups }).toEqual({ wrong: 14, missed: 7, groups: 780 });
+    expect({ wrong, missed, groups }).toEqual({ wrong: 3, missed: 8, groups: 780 });
   });
 });
 
