@@ -615,6 +615,26 @@ type Identity = { userArn?: string; cognitoIdentityPoolId?: string | null; cogni
 type AmplifyEvent = { fieldName: string; arguments: Args; identity?: Identity };
 
 const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice', 'reportChange']);
+
+export const DEMO_GROUP = 'demo';
+/** A judge's demo account: in the `demo` group (as well as desk or van). Groups come from the identity or the token claims. */
+export function isDemo(id: Identity): boolean {
+  const i = id as { groups?: unknown; claims?: Record<string, unknown> } | null | undefined;
+  const g = i?.groups ?? i?.claims?.['cognito:groups'];
+  return Array.isArray(g) && g.includes(DEMO_GROUP);
+}
+// Spot actions a demo account may take only on synthetic spots. Every new spot mutation (recordPickup, splitGroup) goes here.
+const DEMO_SPOT_ACTIONS = new Set(['acceptOffer', 'operatorAcceptByPhone', 'recordOutcome']);
+export const DEMO_SYNTHETIC_ONLY = 'DEMO_SYNTHETIC_ONLY';
+/** null if the demo account may go ahead, else the refusal. Real users are never checked. */
+export async function demoRefusal(fieldName: string, a: Args): Promise<Change | null> {
+  if (DEMO_SPOT_ACTIONS.has(fieldName)) return (await get(T.spot, a.spotId!))?.synthetic === true ? null : fail(DEMO_SYNTHETIC_ONLY);
+  if (fieldName === 'vanAvailable') { // only the running Live replay's vans
+    const run = await currentRun(db, T.counter, 0);
+    return running(run) && run.vans.includes(a.vanId!) ? null : fail(DEMO_SYNTHETIC_ONLY);
+  }
+  return null;
+}
 /**
  * Defence in depth for the IAM-only mutations: the empty step-functions-only group must never be the only guard, and
  * Amplify's IAM rule lets in any IAM caller in the account. Only the lifecycle and dispatch Lambdas' own roles pass
@@ -628,6 +648,10 @@ export function fromBackend(id: Identity, roles = (process.env.BACKEND_ROLES ?? 
 export const handler = async (event: AmplifyEvent): Promise<Change | ReportReceipt | ReporterStatus | null> => {
   if (BACKEND_ONLY.has(event.fieldName) && !fromBackend(event.identity)) throw new Error(`Unauthorized: ${event.fieldName} is for the backend only`);
   const a = event.arguments;
+  if (isDemo(event.identity)) {
+    const no = await demoRefusal(event.fieldName, a);
+    if (no) return no;
+  }
   switch (event.fieldName) {
     case 'acceptOffer': return acceptOffer(a.spotId!, a.vanId!, false);
     case 'operatorAcceptByPhone': return acceptOffer(a.spotId!, a.vanId!, true);
@@ -635,7 +659,7 @@ export const handler = async (event: AmplifyEvent): Promise<Change | ReportRecei
     case 'recordOutcome': return recordOutcome(a.spotId!, a.outcome!);
     case 'caseStep': return caseStep(a.spotId!, a.step!, a.taskToken ?? undefined);
     case 'deskNotice': return deskNotice(a.night!, a.text!);
-    case 'submitReport': return submitReport(a as Record<string, unknown>, isPublicCaller(event.identity));
+    case 'submitReport': return submitReport(a as Record<string, unknown>, isPublicCaller(event.identity) || isDemo(event.identity)); // demo reports are capped like public ones
     case 'reportChange': return reportChange(a.spotId!, (a as { eventId?: string }).eventId!);
     case 'getStatus': return getStatus((a as { token?: string }).token!);
     case 'dispatchSpot': return dispatchSpot(a.spotId!, (typeof a.plan === 'string' ? JSON.parse(a.plan) : a.plan) as DispatchPlan); // AWSJSON: string or parsed
