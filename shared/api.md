@@ -2,36 +2,40 @@
 
 Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by all three (R7).
 
+**Status:** **live** = deployed on the `yashdev` sandbox (production gets it when its PR merges to `main`). **coming** = contract agreed here, not built yet: build screens against it, and expect the exact shape below. Exact inputs and outputs of every **coming** operation are in [Coming: exact contracts](#coming-exact-contracts).
+
 ## Mutations
-| Name | Input | Result / rule |
-|---|---|---|
-| `submitReport` | report input | `{ spotId, statusToken }` |
-| `splitGroup` | `spotId` | Operator only. Splits a group back into separate reports ("These are different people"). |
-| `acceptOffer` | `spotId, vanId, taskToken` | **Conditional write:** `spot.status = offered` AND `spot.vanId = vanId`. A late caller gets `ALREADY_TAKEN`. |
-| `operatorAcceptByPhone` | `spotId, vanId` | Operator marks a phone acceptance. |
-| `vanAvailable` | `vanId` | The crew taps "I'm available"; unblocks the van. |
-| `recordPickup` | `spotId, vanId, actualCounts` | Releases extra holds, or extra-books beds. |
-| `recordOutcome` | `spotId, outcome` | **Conditional write** on the bed count: `held` / `checkedIn` never exceed capacity. Applies only to the groups the van took (all beds held). If others at the spot had no fitting bed, the spot goes back to `open` with `red_no_bed` and only those groups, and its case is queued again. |
-| `startReplay` | `date, seed, timeScale` | Starts a Live replay. **Must pass that night's archived hourly temperatures (Open-Meteo archive) to the dispatcher**; until it does, the dispatcher scores risk with Delhi's current temperature. Its `timeScale` will also replace today's rule in case-start (synthetic spot → 1/60). |
-| `stopReplay` | — | Stops a Live replay. |
-| `caseStep` | `spotId, step, taskToken?` | Not for the app: IAM only, called by the Step Functions case lifecycle. `step`: `queue` \| `red` \| `await_accept` \| `remind` \| `reassign` \| `await_outcome`. Returns a Change, so `onChange` pushes amber, reassignments and red to `/desk` and `/van`. |
-| `deskNotice` | `night, text` | Not for the app: IAM only, from the dispatcher Lambda. Adds a `notice` event to the desk log, e.g. "Temperature unavailable: assuming 5°C" (once per night while the weather service is down and there is no earlier reading). |
-| `dispatchSpot` | `spotId, plan` (AWSJSON) | Not for the app: IAM only, called by the dispatcher Lambda (`/core` `dispatch()`) when a spot opens or a van becomes free. One spot's fresh risk, bed holds, `red_no_bed` alert and van offer, in one conditional transaction. Returns a Change (event kinds `offered`, `beds_held`, `red_no_bed`). A partial offer (the van takes only the groups with beds) keeps `alert: red_no_bed` on the offered spot for the people left there. |
+| Name | Status | Input | Result / rule |
+|---|---|---|---|
+| `submitReport` | coming | see below | A Change with `statusToken`. Public (API key, capped) + desk. |
+| `splitGroup` | coming | `spotId, groupIndex?` | Desk only. "These are different people": splits merged groups back into one group per report. |
+| `acceptOffer` | live | `spotId, vanId, taskToken` | **Conditional write:** `spot.status = offered` AND `spot.vanId = vanId`. A late caller gets `ALREADY_TAKEN`. |
+| `operatorAcceptByPhone` | live | `spotId, vanId` | Operator marks a phone acceptance. |
+| `vanAvailable` | live | `vanId` | The crew taps "I'm available"; unblocks the van. |
+| `recordPickup` | coming | `spotId, vanId, actualCounts` | The crew's real count, one number per group. Releases extra holds, or extra-books beds. |
+| `recordOutcome` | live | `spotId, outcome` | **Conditional write** on the bed count: `held` / `checkedIn` never exceed capacity. Applies only to the groups the van took (all beds held). If others at the spot had no fitting bed, the spot goes back to `open` with `red_no_bed` and only those groups, and its case is queued again. |
+| `startReplay` | coming | `date, seed, timeScale?` | Desk only. Starts a Live replay of a fixed night through the full pipeline (Step Functions, `TIME_SCALE`). Passes that night's archived hourly temperatures to the dispatcher. Its `timeScale` replaces today's rule in case-start (synthetic spot → 1/60). |
+| `stopReplay` | coming | — | Desk only. Stops the running Live replay. |
+| `caseStep` | live | `spotId, step, taskToken?` | Not for the app: IAM only, called by the Step Functions case lifecycle. `step`: `queue` \| `red` \| `await_accept` \| `remind` \| `reassign` \| `await_outcome`. Returns a Change, so `onChange` pushes amber, reassignments and red to `/desk` and `/van`. |
+| `deskNotice` | live | `night, text` | Not for the app: IAM only, from the dispatcher Lambda. Adds a `notice` event to the desk log, e.g. "Temperature unavailable: assuming 5°C" (once per night while the weather service is down and there is no earlier reading). |
+| `dispatchSpot` | live | `spotId, plan` (AWSJSON) | Not for the app: IAM only, called by the dispatcher Lambda (`/core` `dispatch()`) when a spot opens or a van becomes free. One spot's fresh risk, bed holds, `red_no_bed` alert and van offer, in one conditional transaction. Returns a Change (event kinds `offered`, `beds_held`, `red_no_bed`). A partial offer (the van takes only the groups with beds) keeps `alert: red_no_bed` on the offered spot for the people left there. |
 
 `caseStep`, `deskNotice` and `dispatchSpot` are refused (an error, not a code) for every caller except the lifecycle and dispatcher Lambdas' own IAM roles: no signed-in user, API key or other IAM caller.
 
 Every mutation returns a Change with `ok` and `code`. Codes: `OK`, `ALREADY_TAKEN`, `NOT_BLOCKED`, `NOT_FOUND`, `ALREADY_DONE`, `NO_BED`, `CONFLICT`, `NOT_OPEN` (the case was already offered or handled), `NOT_OFFERED` (amber/reassign came too late: the offer was already accepted), `BAD_STEP` (unknown step); `caseStep` also answers `OFFERED` / `ACCEPTED` when the case already moved on, and `REOPENED` when an outcome left people at the spot who still need a bed. There is no `NO_VAN` code: with no free van the spot gets `alert: red_no_van` and waits: the dispatcher offers it as soon as a van becomes free.
 
 ## Queries
-| Name | Input | Result / rule |
-|---|---|---|
-| `listSpots` | — | Spots |
-| `listVans` | — | Vans |
-| `listShelters` | — | Shelters |
-| `listEvents` | — | Event log (`DeskEvent` in `shared/types.ts`; the Amplify model is `Event`). Amplify also generates `listEventByNightAndT(night, t?)` for one night, sorted by time. |
-| `getStatus` | `token` | The reporter's status line only. |
-| `simulateNight` | `date, seed, strategy ('nr' \| 'base'), edits?` | `{ date, seed, strategy, night, engine, cached, computedAt, metrics, timeline }`. Lambda running `/core`, cached in DynamoDB. Only the fixed set: nights `2026-01-06` (default), `2026-01-05`, `2026-01-07` (the last two are placeholders until A's night config) × seeds 1–20. **Cache hits are free for everyone.** **Public (API key):** each fresh run (a cache miss, with or without `edits`) takes one of **200 slots per IST day**; after that, `DAILY_LIMIT` until midnight IST (cached replays keep working). Signed-in users are not capped. `edits`: at most 5, kinds `addReport` / `silenceVan`; edited results are cached for 1 day. |
-| `compareNights` | `date, seeds[]?` | `{ date, engine, rows: [{ seed, nr, base }], summary: [{ metric, nrMean, nrMin, nrMax, baseMean, baseMin, baseMax }] }`. Omit `seeds` for all 20. Same rule: cache hits free; each public fresh run takes a slot. |
+| Name | Status | Input | Result / rule |
+|---|---|---|---|
+| `listSpots` | live | — | Spots |
+| `listVans` | live | — | Vans |
+| `listShelters` | live | — | Shelters |
+| `listEvents` | live | — | Event log (`DeskEvent` in `shared/types.ts`; the Amplify model is `Event`). Amplify also generates `listEventByNightAndT(night, t?)` for one night, sorted by time. |
+| `getStatus` | coming | `token` | Public (API key) + desk. The reporter's status line + `done` + `updatedAt`, nothing else. |
+| `getReplay` | coming | — | Desk only. The running Live replay, or null. |
+| `getOfferVoice` | coming (P1) | `spotId` | Van + desk. A short-lived URL to the Hindi voice line for that job (Polly, cached in S3). |
+| `simulateNight` | live | `date, seed, strategy ('nr' \| 'base'), edits?` | `{ date, seed, strategy, night, engine, cached, computedAt, metrics, timeline }`. Lambda running `/core`, cached in DynamoDB. Only the fixed set: nights `2026-01-06` (default), `2026-01-05`, `2026-01-07` (the last two are placeholders until A's night config) × seeds 1–20. **Cache hits are free for everyone.** **Public (API key):** each fresh run (a cache miss, with or without `edits`) takes one of **200 slots per IST day**; after that, `DAILY_LIMIT` until midnight IST (cached replays keep working). Signed-in users are not capped. `edits`: at most 5, kinds `addReport` / `silenceVan`; edited results are cached for 1 day. |
+| `compareNights` | live | `date, seeds[]?` | `{ date, engine, rows: [{ seed, nr, base }], summary: [{ metric, nrMean, nrMin, nrMax, baseMean, baseMin, baseMax }] }`. Omit `seeds` for all 20. Same rule: cache hits free; each public fresh run takes a slot. |
 
 **`timeline` is an AWSJSON string: call `JSON.parse(result.timeline)` before using it.** Shape (provisional until `/core`'s `simulate()` lands; today's results come from a stub, `engine: "stub-1"`, with every event text starting `[stub]`):
 ```ts
@@ -43,3 +47,87 @@ type Timeline = { night: string; events: DeskEvent[]; frames: { t: string; spots
 - Events (so the desk updates live).
 - Every mutation caller, Step Functions included, must request the full Change selection, or subscribers get nulls.
 - `onChange` can deliver a Change whose `spot`, `van` and `event` are all null (e.g. a lifecycle step that only parked its task token). `/desk` and `/van` ignore those.
+
+## Coming: exact contracts
+
+GraphQL as AppSync will expose it. Every **coming** mutation that returns a Change is added to `onChange`, so the caller must request the full Change selection (see Subscriptions). Invalid input is a GraphQL error whose message starts with the code (e.g. `BAD_REPORT: count must be 1–20`); everything else answers with `ok` + `code`.
+
+### submitReport (coming): `/report`
+```graphql
+submitReport(
+  lat: Float!, lng: Float!,        # inside Delhi: lat 28.4–28.9, lng 76.8–77.4
+  place: String!,                  # 1–120 characters, e.g. "Jama Masjid gate 1"
+  category: Category!,             # man | woman | child | family
+  count: Int!,                     # 1–20
+  flags: ReportFlagsInput!,        # { elderly, injured, intoxicated, noBlanket }: all Boolean!
+  note: String                     # optional, at most 500 characters
+): Change                          # Change gains one nullable field: statusToken: String
+```
+- **The fields are the reporter's confirmed ones.** `/report` runs the keyword fill (`/core` `keywordFill`) in the browser and the reporter confirms the fields before sending (§4.10). The server **validates only**: it never re-runs the keyword fill or changes `category`, `count` or `flags`. `note` is stored as sent (desk only; never shown to other reporters).
+- **The server sets** `id`, `t` (now), `night` (the IST evening the report belongs to: before noon IST counts as the previous evening), `statusToken` (16 random bytes, base64url: 22 characters) and `synthetic: false`.
+- It merges the report into a spot (`/core` `addReport`: 150 m / 30 min, group rule in §4.1) in one conditional transaction; a new spot starts its case and the dispatcher runs.
+- **Result:** `ok, code, statusToken, spot, shelters, event` (event kind `report`: new spot, same person, or a different person added). `/report` shows only the status link `/s/<statusToken>`; the rest is for `onChange` (desk).
+- **Codes:** `OK` · `DAILY_LIMIT`: the public cap is used up for today; the page shows "Please call 14461" · `CONFLICT`: too many simultaneous writes (5 tries); safe to send again.
+- **Public rate limit:** API-key callers share **30 accepted reports per IST day** (every report can start a case, a Step Functions execution). Validation runs first, so a rejected report takes no slot. Signed-in desk users are not capped (the operator enters phoned-in reports).
+- **Auth:** API key (public) + `desk` group.
+
+### getStatus (coming): `/s/[token]`
+```graphql
+getStatus(token: String!): ReporterStatus   # null for an unknown token
+type ReporterStatus { statusLine: String!, done: Boolean!, updatedAt: AWSDateTime! }
+```
+- `statusLine` is the spot's one line (§4.6): "Reported. Finding a van and a bed." → "Van A is on the way." → "Picked up." → "She's inside." / "Chose to stay; blanket given."
+- `done` is true once the case is closed for the night (`inside`, `empty`, or a final refusal): stop polling. Until the refusal re-check is built, every refusal is final.
+- Nothing else: no location, no other people, no van or shelter ids.
+- **Polling every 30 s is fine** (one index query + one read; not capped). `onChange` is desk/van only, so `/s/[token]` polls.
+- **Auth:** API key (public) + `desk` group.
+
+### recordPickup (coming): `/van/[id]` "Picked up"
+```graphql
+recordPickup(spotId: ID!, vanId: ID!, actualCounts: [Int!]!): Change
+```
+- **`actualCounts`: one whole number (0–20) per group, in `spot.groups` order,** for every group at the spot, including any that had no bed. Example: groups `[woman ×1, man ×1 elderly, family ×3]`, the crew finds a family of 2 → `[1, 1, 2]`.
+- **Fewer people:** the extra held beds are released straight away (0 releases the group's whole hold).
+- **More people:** extra beds in the same shelter, or the whole group moves to the nearest fitting shelter with room (`/core` `crewCount`). If none has room, the hold is kept, the spot gets `alert: red_no_bed`, and that group does **not** ride: **a group rides only with all its beds held.** It stays at the spot, and `recordOutcome` reopens the case for it.
+- Sets the spot to `picked` and `van.onboard` to the people riding; status line "Picked up.". Event kind `pickup` (e.g. "Crew found 2, not 3: 1 family bed released").
+- **Codes:** `OK` · `NOT_FOUND` · `NOT_ASSIGNED` (the spot isn't assigned to this van) · `BAD_COUNTS` (wrong number of entries, e.g. a report merged in meanwhile, or a count outside 0–20: reload the spot and send again) · `CONFLICT`.
+- **Auth:** `van` + `desk` groups.
+
+### splitGroup (coming): `/desk` "These are different people"
+```graphql
+splitGroup(spotId: ID!, groupIndex: Int): Change
+```
+- Splits the group at `groupIndex` (index in `spot.groups`), or every merged group if omitted, back into one group per report (`/core` `splitGroup`). The spot keeps its id and queue place; the first new group keeps the existing hold, and the dispatcher runs to find beds for the others.
+- Only while the spot is `open` (an offered or assigned van would otherwise carry the wrong people).
+- **Codes:** `OK` · `NOT_FOUND` · `NOT_OPEN` · `NOTHING_TO_SPLIT` (that group, or every group, has one report) · `BAD_GROUP` (no group at that index) · `CONFLICT`.
+- **Auth:** `desk` group.
+
+### startReplay / stopReplay / getReplay (coming): `/desk` Live replay
+```graphql
+startReplay(date: AWSDate!, seed: Int!, timeScale: Float): ReplayRun
+stopReplay: ReplayRun
+getReplay: ReplayRun                # null when no replay is running
+type ReplayRun {
+  ok: Boolean!, code: String!,
+  night: String,                    # opaque key for this run, e.g. "replay-2026-01-06-s7-3": use it with listEventByNightAndT
+  date: AWSDate, seed: Int, timeScale: Float,
+  reports: Int,                     # synthetic reports this run will send
+  startedAt: AWSDateTime, endsAt: AWSDateTime, stoppedAt: AWSDateTime
+}
+```
+- `date`: one of the fixed nights (`2026-01-06`, `2026-01-08`, `2026-01-12`); `seed`: 1–20; `timeScale`: 1/120–1, default 1/60 (22:00–04:00 plays in 6 minutes).
+- Sends that night's seeded synthetic reports (`/core` `generateNight`) **through the same path as `submitReport`**, each at its scaled time, so `/desk` sees them arrive live. Every row is `synthetic: true`. Resets vans `van-A`, `van-B`, `van-C` to idle at their start points and replays the scripted moments (Van B goes silent at 23:25). The dispatcher uses that night's archived temperatures.
+- Each run gets a new `night` key, so a second run never mixes with an earlier one. Old runs' rows stay (filtered out by `night`).
+- `stopReplay` stops sending reports and stops the run's open case executions; rows stay for the desk to read.
+- **Codes:** `OK` · `ALREADY_RUNNING` (one replay at a time: `stopReplay` first) · `BAD_NIGHT` (date or seed not in the fixed set; timeScale out of range) · `NOT_RUNNING` (`stopReplay` with nothing running).
+- **Cost:** a full run is a few hundred Step Functions transitions (the free tier is 4,000 a month): run full replays sparingly; `/replay` (simulateNight) is the cheap path.
+- **Auth:** `desk` group.
+
+### getOfferVoice (coming, P1): `/van/[id]` Hindi voice
+```graphql
+getOfferVoice(spotId: ID!): OfferVoice   # null if the spot has no van offer or assignment
+type OfferVoice { url: AWSURL!, text: String!, expiresAt: AWSDateTime!, cached: Boolean! }
+```
+- `text` is the job line in Hindi (romanised), built by fixed rules from the spot and its held beds, e.g. "Naya kaam: Jama Masjid gate 1. Ek mahila, akeli. Bed booked: Kashmere Gate."
+- `url`: an S3 presigned URL to the MP3, valid 15 minutes (`expiresAt`). Polly (Kajal, neural, hi-IN) synthesises each distinct `text` once; the clip is cached in S3 by the text's hash, and `cached` says whether this call reused it (R1).
+- **Auth:** `van` + `desk` groups.
