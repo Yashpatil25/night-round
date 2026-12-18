@@ -3,7 +3,13 @@ import { test } from 'node:test';
 import type { Metrics, Shelter } from '../../../shared/types';
 import { cacheKey, checkEdits, FIXED_NIGHTS, SEEDS, shelterHash, type Simulator } from './contract';
 import { callerOf, DAILY_LIMIT, istDay, makeHandler, PUBLIC_RUNS_PER_DAY, summarise, type Cache, type Cached } from './handler';
-import { stubSimulator } from './stub';
+import realShelters from '../../../data/shelters.json';
+import { coreSimulator } from './engine';
+
+// Handler tests use a tiny fake engine (fast, all metrics 0); the real /core engine has its own test below.
+const ZERO: Metrics = { highRiskInsideBy1am: 0, highRiskReportedBy1am: 0, turnedAway: 0, avgWaitHighRiskMin: 0,
+  wastedTrips: 0, stillOutside4am: 0, underCountsFixed: 0, wrongMerges: 0, escalations: 0 };
+const fakeEngine: Simulator = { version: 'fake-0', run: async ({ night }) => ({ timeline: { night, frameMode: 'delta', events: [], frames: [] }, metrics: { ...ZERO } }) };
 
 const shelter = (id: string, over: Partial<Shelter> = {}): Shelter => ({
   id, name: `Shelter ${id}`, lat: 28.66, lng: 77.23, capacity: 50, type: 'women', typeSource: 'name',
@@ -32,7 +38,7 @@ function memoryCache() {
 const DESK = { sub: 'u-desk', groups: ['desk'] };
 const VAN = { sub: 'u-van', groups: ['van'] };
 
-function setup(engine: Simulator = stubSimulator, shelters = [shelter('NS113')]) {
+function setup(engine: Simulator = fakeEngine, shelters = [shelter('NS113')]) {
   const { cache, store } = memoryCache();
   let runs = 0;
   let now = new Date('2026-12-17T12:00:00Z');
@@ -44,15 +50,14 @@ function setup(engine: Simulator = stubSimulator, shelters = [shelter('NS113')])
 }
 
 test('the fixed set is 3 nights × 20 seeds, starting with the reference night', () => {
-  assert.equal(FIXED_NIGHTS.length, 3);
-  assert.equal(FIXED_NIGHTS[0], '2026-01-06');
+  assert.deepEqual(FIXED_NIGHTS, ['2026-01-06', '2026-01-08', '2026-01-12']);
   assert.deepEqual(SEEDS, Array.from({ length: 20 }, (_, i) => i + 1));
 });
 
 test('rejects anything outside the fixed set', async () => {
   const { h, runs } = setup();
   const sim = (args: Record<string, unknown>) => h({ fieldName: 'simulateNight', arguments: args });
-  await assert.rejects(sim({ date: '2026-01-08', seed: 1, strategy: 'nr' }), /date must be one of/);
+  for (const date of ['2026-01-05', '2026-01-07', '2026-1-6']) await assert.rejects(sim({ date, seed: 1, strategy: 'nr' }), /date must be one of/);
   for (const seed of [0, 21, 1.5, '1', null]) await assert.rejects(sim({ date: '2026-01-06', seed, strategy: 'nr' }), /seed must be/);
   await assert.rejects(sim({ date: '2026-01-06', seed: 1, strategy: 'random' }), /strategy must be/);
   await assert.rejects(h({ fieldName: 'compareNights', arguments: { date: '2026-01-06', seeds: [1, 99] } }), /seed must be/);
@@ -87,20 +92,21 @@ test('cache key: stable, and changes with engine, shelter data, inputs and edits
   assert.notEqual(k(), k(undefined, s, 1, [{ kind: 'silenceVan', vanId: 'van-B', t: '2026-01-06T23:25:00+05:30' }]));
 });
 
-test('stub: deterministic, valid, labelled, and all metrics 0', () => {
-  const input = { night: 'replay-2026-01-06-s7', date: '2026-01-06', seed: 7, strategy: 'nr' as const, shelters: [shelter('NS113')], edits: [] };
-  const a = stubSimulator.run(input), b = stubSimulator.run(input);
-  assert.deepEqual(a, b);
-  assert.equal(a.timeline.night, 'replay-2026-01-06-s7');
-  assert.ok(a.timeline.events.length > 0 && a.timeline.frames.length === a.timeline.events.length);
-  for (const e of a.timeline.events) {
-    assert.ok(e.text.startsWith('[stub]') && e.synthetic && e.night === a.timeline.night && !Number.isNaN(Date.parse(e.t)));
+test('core engine (/core simulate()): deterministic, real numbers, every fixed night has its temperatures', async () => {
+  const shelters = realShelters as Shelter[];
+  const input = { night: 'replay-2026-01-06-s7', date: '2026-01-06', seed: 7, strategy: 'nr' as const, shelters, edits: [] };
+  const a = await coreSimulator.run(input), b = await coreSimulator.run(input);
+  assert.deepEqual(a, b, 'same seed, same night');
+  assert.equal(a.timeline.night, 'replay-2026-01-06-s7', 'same run key as the handler');
+  assert.ok(a.timeline.events.length > 0 && a.timeline.frames.length > 0);
+  assert.ok(a.timeline.events.every((e) => e.synthetic && !e.text.startsWith('[stub]')));
+  const base = await coreSimulator.run({ ...input, strategy: 'base' });
+  assert.ok(base.metrics.turnedAway > a.metrics.turnedAway, 'real metrics, not the old all-zero stub: the baseline turns people away');
+  for (const date of FIXED_NIGHTS) {
+    const r = await coreSimulator.run({ ...input, date, night: `replay-${date}-s1`, seed: 1, strategy: 'base' });
+    assert.equal(r.timeline.night, `replay-${date}-s1`);
   }
-  const times = a.timeline.frames.map((f) => Date.parse(f.t));
-  assert.deepEqual(times, [...times].sort((x, y) => x - y), 'frames in time order');
-  for (const f of a.timeline.frames) for (const s of f.spots) assert.ok(s.id.startsWith(`${s.night}:`) && s.synthetic);
-  assert.ok(Object.values(a.metrics).every((v) => v === 0));
-  assert.equal(stubSimulator.run({ ...input, shelters: [] }).timeline.frames.at(-1)!.spots[0].status, 'empty', 'no shelters → no invented "inside"');
+  await assert.rejects(coreSimulator.run({ ...input, date: '2026-01-05' }), /no archived temperatures/);
 });
 
 test('simulateNight: first call computes and caches, repeat calls are served from the cache', async () => {
@@ -113,7 +119,7 @@ test('simulateNight: first call computes and caches, repeat calls are served fro
   assert.equal(second.cached, true);
   assert.deepEqual({ ...second, cached: false }, first);
   assert.equal(first.night, 'replay-2026-01-06-s3');
-  assert.equal(first.engine, 'stub-1');
+  assert.equal(first.engine, 'fake-0');
   assert.equal([...store.values()][0].expiresAt, undefined, 'fixed-set results never expire');
 });
 
@@ -130,10 +136,9 @@ test('compareNights: all 20 seeds × both strategies, mean and range, served fro
   // A fake engine with seed-dependent numbers, to check the summary maths.
   const fake: Simulator = {
     version: 'fake-1',
-    run: ({ seed, strategy, night }) => ({
-      timeline: { night, events: [], frames: [] },
-      metrics: { ...stubSimulator.run({ night, date: '2026-01-06', seed, strategy, shelters: [], edits: [] }).metrics,
-        highRiskInsideBy1am: strategy === 'nr' ? seed : 1, turnedAway: strategy === 'nr' ? 0 : seed % 3 },
+    run: async ({ seed, strategy, night }) => ({
+      timeline: { night, frameMode: 'delta', events: [], frames: [] },
+      metrics: { ...ZERO, highRiskInsideBy1am: strategy === 'nr' ? seed : 1, turnedAway: strategy === 'nr' ? 0 : seed % 3 },
     }),
   };
   const { h, runs } = setup(fake);
@@ -153,8 +158,8 @@ test('precompute (direct invoke only) fills the whole fixed set once', async () 
   const { h, runs } = setup();
   const first: any = await h({ precompute: true });
   assert.deepEqual(first.nights.map((n: any) => n.computed), [40, 40, 40]);
-  const second: any = await h({ precompute: true, date: '2026-01-05' });
-  assert.deepEqual(second.nights, [{ date: '2026-01-05', computed: 0 }]);
+  const second: any = await h({ precompute: true, date: '2026-01-08' });
+  assert.deepEqual(second.nights, [{ date: '2026-01-08', computed: 0 }]);
   assert.equal(runs(), 120);
 });
 
@@ -166,7 +171,7 @@ test('public API key: cache hits are free, so the precomputed fixed set never us
     const r: any = await h({ fieldName: 'simulateNight', arguments: { date, seed, strategy } });
     assert.equal(r.cached, true);
   }
-  const c: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-07' } });
+  const c: any = await h({ fieldName: 'compareNights', arguments: { date: '2026-01-12' } });
   assert.equal(c.rows.length, 20);
   assert.equal(runs(), 120, 'all 120 public reads + a public compare served from the cache');
   assert.equal(slots.size, 0, 'no slot taken');
@@ -196,7 +201,7 @@ test('public API key: after the daily cap, fresh runs get DAILY_LIMIT; cache hit
   for (let i = 0; i < PUBLIC_RUNS_PER_DAY; i++) await h({ fieldName: 'simulateNight', arguments: arg(1 + (i % 20), `van-${i}`) });
   assert.equal(runs(), PUBLIC_RUNS_PER_DAY);
   await assert.rejects(h({ fieldName: 'simulateNight', arguments: arg(1, 'van-new') }), (e: Error) => e.message === DAILY_LIMIT);
-  await assert.rejects(h({ fieldName: 'compareNights', arguments: { date: '2026-01-07' } }), /DAILY_LIMIT/);
+  await assert.rejects(h({ fieldName: 'compareNights', arguments: { date: '2026-01-12' } }), /DAILY_LIMIT/);
   assert.equal(runs(), PUBLIC_RUNS_PER_DAY, 'nothing ran past the cap');
   const hit: any = await h({ fieldName: 'simulateNight', arguments: arg(1, 'van-0') });
   assert.equal(hit.cached, true, 'cached results still served');
@@ -208,7 +213,7 @@ test('public API key: after the daily cap, fresh runs get DAILY_LIMIT; cache hit
 });
 
 test('public API key: the slot is taken before running, so a failed run still uses it', async () => {
-  const broken: Simulator = { version: 'broken-1', run: () => { throw new Error('engine crashed'); } };
+  const broken: Simulator = { version: 'broken-1', run: async () => { throw new Error('engine crashed'); } };
   const { h, slots } = setup(broken);
   await assert.rejects(h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr' } }), /engine crashed/);
   assert.equal(slots.get('2026-12-17'), 1);
@@ -216,7 +221,7 @@ test('public API key: the slot is taken before running, so a failed run still us
 
 test('replays ignore tonight\'s live bed counts: the engine sees held 0 and checkedIn 0 (they are not in the cache key)', async () => {
   const seen: Shelter[][] = [];
-  const spy: Simulator = { version: 'spy-1', run: (i) => (seen.push(i.shelters), stubSimulator.run(i)) };
+  const spy: Simulator = { version: 'spy-1', run: (i) => (seen.push(i.shelters), fakeEngine.run(i)) };
   const live = [shelter('NS113', { held: 7, checkedIn: 3 }), shelter('NS099', { held: 2 })];
   const { h } = setup(spy, live);
   await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr' }, identity: DESK });
