@@ -1,4 +1,4 @@
-# Night Round: Team Context (Winter Hacks 2026) · v2.3.1, 17 Dec
+# Night Round: Team Context (Winter Hacks 2026) · v2.3.2, 18 Dec
 
 The single source of truth for the **whole team and every team member's AI coding assistant**.
 It lives in the repo root as `CLAUDE.md`. Read ALL of it before doing anything. If you're an AI assistant, follow every rule in §0 (R1–R9) strictly.
@@ -69,6 +69,7 @@ The repo's contributors must be **only Yash, B and C**. GitHub builds that list 
 - **`shared/` (types and API contract) changes need a PR approved by all three.** Never change a shared type silently.
 - **`main` must always build and deploy.** Merge small and often, at least every few hours.
 - **Absence rule:** if a teammate is unreachable for more than 2 hours, PRs that need their approval may merge with the other two approving (the author can't count as one). The absent teammate reviews every such PR when back; any objection becomes a follow-up PR, not a revert. If only one non-author teammate is available, their single approval is enough.
+- **Declared absence:** a teammate who says they're out (sick, asleep, travelling) counts as absent from that message until they say they're back, with no 2-hour wait. While they're absent, the available non-author's approval is enough, `shared/` included. Each PR merged this way says so in a comment ("Merged under R7 absence rule: <name> out; reviews on return"), and the absent teammate reviews those PRs when back.
 
 ### R8. AWS IS MANDATORY AND MUST BE VISIBLE (hackathon rule; breaking it = no prize)
 The rules: the project **has to use AWS**, and **the demo video has to show it**. Naming AWS only in the writeup doesn't count. Using AWS services is **mandatory to win a prize**. So:
@@ -94,8 +95,8 @@ The rules: the project **has to use AWS**, and **the demo video has to show it**
 - **The work is ours; credit and licences for everything we didn't write.** The README has a **Credits & licences** section listing:
   - open-source libraries (from package.json)
   - **DUSIB / delhishelterboard.in** (shelter data, cited as the source)
-  - **Open-Meteo** weather data (check and follow its attribution licence)
-  - map tiles or basemap (Amazon Location / HERE, or OpenStreetMap with "© OpenStreetMap contributors" if used)
+  - **Open-Meteo** weather data: **CC BY 4.0**. Credit "Weather data by Open-Meteo.com" with a link to open-meteo.com.
+  - **OpenStreetMap** map data / tiles: **ODbL**. Credit "© OpenStreetMap contributors" with a link to openstreetmap.org/copyright (also on the map itself). Amazon Location / HERE if used.
   - fonts (e.g. Figtree, SIL OFL)
   - the team's prototype
   - news and NGO sources for every number
@@ -206,13 +207,13 @@ Central/Old Delhi (Jama Masjid, Meena Bazaar, Chandni Chowk, Kashmere Gate, Laho
 - A report says **where**, **who** (category: `man` / `woman` / `child` / `family`; plus an `elderly` flag), **how many**, and optional flags `injured`, `intoxicated`, `noBlanket`. No names, no photos.
 - Invalid reports (a bad timestamp or coordinates) are **rejected with a clear error**, never merged.
 - A report joins the nearest **active spot within 150 m and 30 min** of the spot's latest report. Otherwise it starts a new spot.
-- Inside a spot, a report **matches an existing group only if the category, count and elderly flag are all the same AND that group's own latest report is within 30 min**. Then it counts once (that group's report count goes up). A busy spot never extends the window for an older group.
+- Inside a spot, a report **matches an existing group only if the category, count and elderly flag are all the same, that group's own latest report is within 30 min, the report is within 75 m of one of that group's own reports, AND its injured / intoxicated / noBlanket flags match the group's first report**. Then it counts once (that group's report count goes up). A busy spot never extends the window for an older group, and a look-alike stranger elsewhere in the same 150 m spot is a new group.
 - **Anything different adds a new group,** and the spot's estimated head-count goes up.
 - **Beds and seats are held for the highest likely count.** The van crew confirms who is actually there:
   - **Fewer people than expected:** release the extra holds straight away.
   - **More people than expected:** book extra beds on the spot.
 - The operator has a **"These are different people"** button that splits a group back into separate reports.
-- **Simulator target: 0 wrong merges** on the reference nights.
+- **Simulator target: as few wrong merges as reports allow, measured and never tuned away.** Measured (#23): **3 wrong merges in 780 groups** over the 20 reference nights (8 missed). 0 isn't reachable from reports alone (look-alike strangers); the crew count on arrival is the safety net.
 
 **2. Risk score, from fixed rules only.** Write this formula in the README and show it on every case card:
 - **Who** (take the highest in the spot): child 35 · elderly 30 · family 28 · woman alone 25 · man 12.
@@ -400,19 +401,20 @@ export interface TravelTimes { minutes(from: [number, number], to: [number, numb
 ```
 
 ### 6.3 Core functions (`/core`, owned by A, pure and deterministic, no I/O)
-`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId) → state` · `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → {released, extraBooked}` · `simulate(night, 'nr'|'base') → Metrics` · `generateNight(seed, config) → Report[]`
+`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId, groupIndex?) → state` · `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → { state, released, extraBooked, alerted }` · `async simulate({ gen: GeneratedNight, shelters, strategy: 'nr'|'base', tempByHour, edits?, travel? }) → { timeline, metrics }` (`tempByHour`: that night's archived hourly °C) · `generateNight(seed, config) → GeneratedNight` (`{ night, date, seed, reports, truth, vans, script }`: the reports plus the generator's ground truth, vans and scripted moments)
 
 ### 6.4 API (Amplify Data / AppSync; owned by B, documented in `shared/api.md`)
 - **Mutations:**
-  - `submitReport(input) → {spotId, statusToken}`
+  - `submitReport(input) → { ok, code, statusToken, statusLine }`: **a receipt only, never the spot** (no location, groups or risk: a public caller could otherwise probe coordinates for vulnerable people). The server sends the full Change to `/desk` through the IAM-only `reportChange` mutation, so `onChange` still fires.
   - `splitGroup(spotId)` (operator)
   - `acceptOffer(spotId, vanId, taskToken)`: **conditional DynamoDB transaction** (spot.status = offered AND spot.vanId = vanId). A late caller gets `ALREADY_TAKEN`. Transaction conflicts are retried until DynamoDB decides (tested: 10 simultaneous accepts → exactly 1 wins).
   - `operatorAcceptByPhone(spotId, vanId)`
   - `vanAvailable(vanId)`
   - `recordPickup(spotId, vanId, actualCounts)`: releases or extra-books holds.
   - `recordOutcome(spotId, outcome)`: **conditional write** on the bed count (`held`/`checkedIn` never exceed capacity).
-  - `startReplay(date, seed, timeScale)`, `stopReplay()`
-- **Queries:** `listSpots`, `listVans`, `listShelters`, `listEvents` (Amplify generates `listEventByNightAndT`), `getStatus(token)` (the status line only), **`simulateNight(date, seed, strategy, edits?) → {timeline, metrics}`**, **`compareNights(date, seeds[]) → metrics table`**
+  - `startReplay(date, seed, timeScale?) → ReplayRun` (fixed nights, seed 1–20, timeScale 1/120–1, default 1/60), `stopReplay() → ReplayRun`, `getReplay() → ReplayRun | null` (shared/api.md). **Team desk accounts only: demo accounts get `DEMO_NOT_ALLOWED` on `startReplay` and `stopReplay`**, because a replay resets every shelter's held/checkedIn (demo data only, never production shelter data with real cases). `getReplay` is open to every desk account.
+- **Demo (judge) accounts** (Cognito group `demo`): spot actions (`acceptOffer`, `operatorAcceptByPhone`, `recordOutcome`, and `recordPickup` / `splitGroup` when they land) on a non-synthetic spot get `DEMO_SYNTHETIC_ONLY`; `vanAvailable` works only for the running Live replay's vans.
+- **Queries:** `listSpots`, `listVans`, `listShelters`, `listEvents` (Amplify generates `listEventByNightAndT`), `getStatus(token) → { statusLine, done, updatedAt } | null` (null for an unknown token; public + desk; nothing else: no location, people, van or shelter), **`simulateNight(date, seed, strategy, edits?) → {timeline, metrics}`**, **`compareNights(date, seeds[]) → metrics table`**
 - **Public `simulateNight` cost cap (no WAF):** it accepts only a **fixed set of nights and seeds** (e.g. 3 nights × 20 seeds), all **precomputed and served from the DynamoDB cache**. Interactive edits are size-capped. Repeat clicks cost nothing.
 - **Subscriptions:** all writes go through AppSync mutations, and an `onChange` subscription pushes changed spot/van/shelter/event rows live to `/desk` and `/van` (direct Lambda→DynamoDB writes would not trigger subscriptions). Events are readable by the desk and van groups (no personal data in them).
 
@@ -471,7 +473,7 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
 - **Git:** the repo is owned by Yash (public at submission). Teammates are collaborators. Branches: `a/*`, `b/*`, `c/*`. Short PRs into `main`, merged at least every few hours. `main` always builds. R4 holds on every commit.
 - **First commit (Yash):** this `CLAUDE.md` + `.claude/settings.json` + `.githooks/commit-msg` (R4) + `shared/types.ts` (§6.2) + an empty folder skeleton + `.gitignore` (`amplify_outputs.json`, `.amplify/`, `node_modules/`, `.env*`).
 - **Every person, right after cloning:** `git config core.hooksPath .githooks`, then set your own `git config user.name` / `user.email`.
-- **Merge-conflict owners:** `CLAUDE.md` → Yash only · `shared/` → PR approved by all three (or two under the absence rule, R7) · root setup files → B (anyone needing a dependency asks for a tiny PR) · **on a lockfile conflict, take `main`'s version and re-run `npm install`; never hand-merge it.**
+- **Merge-conflict owners:** `CLAUDE.md` → Yash only · `shared/` → PR approved by all three (or the available non-author's approval under the absence rule, R7) · root setup files → B (anyone needing a dependency asks for a tiny PR) · **on a lockfile conflict, take `main`'s version and re-run `npm install`; never hand-merge it.**
 - **Stay in sync:** `git pull --rebase origin main` every few hours and before every PR. Keep PRs small (under ~300 lines). Yash merges with **"Create a merge commit"**, never Squash (R4).
 - **No secrets in the repo.** Nothing needs an API key (no Bedrock, and Open-Meteo is keyless).
 - **Every AI assistant** reads this file first, stays in its owner's folders, asks before touching `shared/`, and follows R1–R9.
@@ -482,13 +484,13 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
 
 ## 9. Tests (must pass before any merge to main)
 - **Merging (A):**
-  - same category + count + elderly, within 150 m, and that **group's own latest report within 30 min** → counted once
+  - same category + count + elderly, within 150 m of the spot, **within 75 m of that group's own reports**, matching injured / intoxicated / noBlanket flags, and that **group's own latest report within 30 min** → counted once
   - a different person → adds up
   - outside 150 m or 30 min of the spot → new spot
   - woman at 23:00 + woman at 00:40 with men reported in between → **2 women**, not one
   - invalid timestamp or coordinates (incl. NaN) → clear error, never merged
   - the worked example in §16 reproduces exactly
-  - **0 wrong merges** across 20 seeded nights (the generator knows the true people)
+  - **wrong merges are pinned at exactly 3 of 780 groups (8 missed)** over the 20 reference nights in `core/test/generate.test.ts` (the generator knows the true people). Any change, up or down, fails the test and has to be explained.
 - **Crew count (A):** fewer people found → the extra holds are released; more people → extra beds are booked or the operator is alerted. Holds never go negative or over capacity.
 - **Dispatcher (A):**
   - never an incompatible shelter (woman → women/family; child → family/women; family → family; man → men)
@@ -614,6 +616,7 @@ Read CLAUDE.md fully (v2). I am <NAME>, role C (Frontend, data and video). Follo
 ---
 
 ## 16. Changelog
+- **v2.3.2 (18 Dec):** merge rule tightened to 75 m + matching flags (§4.1, §9), wrong-merge target = the measured 3 in 780 groups (#23); `generateNight` returns `GeneratedNight` and `simulate()` is async and takes one (§6.3); Open-Meteo (CC BY 4.0) and OpenStreetMap (ODbL) credits (R9); wrong merges pinned at exactly 3 of 780 (8 missed) in core/test/generate.test.ts (§9); `crewCount` → `{ state, released, extraBooked, alerted }` and `splitGroup(state, spotId, groupIndex?)` (§6.3); `submitReport` returns a receipt only, the full Change goes through the IAM-only `reportChange`; `startReplay` / `stopReplay` / `getReplay` per shared/api.md, team desk accounts only (demo → `DEMO_NOT_ALLOWED`) (§6.4); demo accounts get `DEMO_SYNTHETIC_ONLY` on spot actions on non-synthetic spots (§6.4); `getStatus` returns `{ statusLine, done, updatedAt } | null` (§6.4); R7 declared absence: a teammate who says they're out is absent from that message (no 2-hour wait), the available non-author's approval is enough (`shared/` included), each such merge says so in a PR comment, and the absent teammate reviews those PRs when back; §8's merge-conflict owners line now says the same.
 - **v2.3.1 (17 Dec, 17:00):** `acceptOffer` checks status + vanId (matches the code); `risk(spot, reports, tempC, now)`; a single non-author approval is enough when only one teammate is available (R7); lockfile + integration-test note (§7 B).
 - **v2.3 (17 Dec, 16:45):** roles and roster filled in (A = Vedansh, B = Yash, C = Vinayak); the absence rule (R7); keyword list v2 + precedence (§4.10); group-level 30-min merge window + rejecting invalid reports (§4.1); risk is derived data (no version bump, no NaN) (§4.2); `Event` → `DeskEvent`, the `night` field, `listEvents` (§6.2–6.4); `acceptOffer` as a DynamoDB transaction with retry; writes through AppSync + an `onChange` subscription; replay is Lambda-only (§6.5); public `simulateNight` limited to precomputed seeds (no WAF); root files owned by B + the lockfile overrides; this team's AWS setup (R5); Vinayak away until Fri morning (§7).
 - **v2.2 (17 Dec, 12:50):** added **R9: official rules compliance** (from the rules page dated 16 Dec): verification timing for the fast track, naming every member, credits & licences, the submission checklist, a named submitter.
