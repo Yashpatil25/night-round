@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateNight } from '../../../core/src/generate';
 import { FIXED_NIGHTS } from '../simulate/contract';
-import { ACCEPT_AFTER_MIN, badStart, crewMoves, DEMO_NOT_ALLOWED, handler, INSIDE_AFTER_MIN, replayReport, silentAt } from './handler';
+import { ACCEPT_AFTER_MIN, badStart, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, replayReport, silentAt } from './handler';
 import { archivedTempC, clockMs, NIGHT_MIN, nightStartOf, running, timeFor, timeScaleFor, type ReplayRun } from './run';
 
 const startedAt = '2026-12-18T15:00:00.000Z';
@@ -104,9 +104,20 @@ test('crewMoves: accept after a minute, inside after the drive; a silent van doe
   assert.deepEqual(crewMoves(vans, spots, now, () => false).map((m) => m.vanId), ['van-A', 'van-B', 'van-C']);
 });
 
-test('startReplay: demo (judge) accounts are refused before anything is written; it resets every shelter\'s counts', async () => {
+test('startReplay / stopReplay: demo (judge) accounts are refused before anything is read or written', async () => {
   const args = { date: '2026-01-06', seed: 7, timeScale: 1 / 120 };
   for (const identity of [{ sub: 'j', groups: ['desk', 'demo'] }, { sub: 'j', claims: { 'cognito:groups': ['desk', 'demo'] } }]) {
     assert.deepEqual(await handler({ fieldName: 'startReplay', arguments: args, identity }), { ok: false, code: DEMO_NOT_ALLOWED });
+    assert.deepEqual(await handler({ fieldName: 'stopReplay', arguments: {}, identity }), { ok: false, code: DEMO_NOT_ALLOWED });
   }
+});
+
+test('feedStep: the run ends by itself at endsAt (04:00 replay time) whether or not stopReplay is called', () => {
+  assert.equal(feedStep(run, run.night, real(10)), 'go');
+  assert.equal(feedStep(run, run.night, real(359)), 'go');
+  assert.equal(feedStep(run, run.night, real(360)), 'end', 'endsAt: stop the cases and exit');
+  assert.equal(feedStep(run, run.night, real(3600)), 'end', 'a late retry of the feeder also just ends');
+  assert.equal(feedStep({ ...run, stoppedAt: new Date(real(30)).toISOString() }, run.night, real(31)), 'exit', 'stopReplay already stopped the cases');
+  assert.equal(feedStep(run, 'replay-2026-01-06-s7-2', real(10)), 'exit', 'a newer run replaced this one');
+  assert.equal(feedStep(undefined, run.night, real(10)), 'exit');
 });

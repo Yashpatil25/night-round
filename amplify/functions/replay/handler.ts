@@ -18,7 +18,7 @@ const T = { run: process.env.COUNTER_TABLE!, spot: process.env.SPOT_TABLE!, van:
 type Item = Record<string, unknown>;
 export type RunResult = Partial<ReplayRun> & { ok: boolean; code: string; stoppedAt?: string };
 
-/** startReplay from a demo (judge) account: refused, because a replay resets every shelter's counts. Judges use /replay. */
+/** startReplay / stopReplay from a demo (judge) account: refused (a replay resets every shelter's counts, and a judge must not end the team's run). Judges use /replay. */
 export const DEMO_NOT_ALLOWED = 'DEMO_NOT_ALLOWED';
 export const TICK_MS = 2000; // real time between feeder ticks (2 replay-min at 1/60)
 export const ACCEPT_AFTER_MIN = 1; // replay minutes before a crew accepts an offer
@@ -68,6 +68,17 @@ export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, si
     }
   }
   return out;
+}
+
+/**
+ * What the feeder does on this tick. 'exit': the run was replaced or stopReplay ended it (stopReplay stops the cases).
+ * 'end': the hard stop, independent of stopReplay: at endsAt (04:00 on the replay clock) the run is over and the
+ * feeder stops its cases. So a run always ends within 6 h × timeScale, and the self-invoke chain with it.
+ */
+export function feedStep(run: ReplayRun | undefined, night: string, realMs: number): 'exit' | 'end' | 'go' {
+  if (!run || run.night !== night || run.stoppedAt) return 'exit';
+  const end = Date.parse(run.nightStart) + NIGHT_MIN * 60e3;
+  return !running(run, realMs) || clockMs(run, realMs) >= end ? 'end' : 'go';
 }
 
 const executionPrefix = (night: string) => night.replace(/[^A-Za-z0-9_-]/g, '_'); // case-start's execution names start with the spot id
@@ -165,15 +176,15 @@ export async function feed(night: string): Promise<void> {
   const gen = generateNight(run.seed, { date: run.date }); // seeded: the same night every time, so nothing to store
   const reports = [...gen.reports].sort((a, b) => a.t.localeCompare(b.t));
   const script = [...gen.script].sort((a, b) => a.t.localeCompare(b.t));
-  const end = Date.parse(run.nightStart) + NIGHT_MIN * 60e3;
   const gql = await appsync();
   let sent = run.sent ?? 0, scriptSent = run.scriptSent ?? 0;
 
   while (true) {
     run = await getRun();
-    if (!running(run) || run.night !== night) return; // stopped, replaced, or its time is up
-    const ms = clockMs(run, Date.now());
-    if (ms >= end) { await stopExecutions(night); return; }
+    const step = feedStep(run, night, Date.now());
+    if (step === 'exit') return;
+    if (step === 'end') { await stopExecutions(night); return; }
+    const ms = clockMs(run!, Date.now());
 
     const from = [sent, scriptSent];
     for (; sent < reports.length && Date.parse(reports[sent]!.t) <= ms; sent++) {
@@ -212,7 +223,7 @@ export const handler = async (e: Event): Promise<RunResult | null | void> => {
   switch (e.fieldName) {
     case 'startReplay': // team (non-demo) desk accounts only: it resets shelter counts (see startReplay)
       return isDemo(e.identity) ? { ok: false, code: DEMO_NOT_ALLOWED } : startReplay(e.arguments ?? {});
-    case 'stopReplay': return stopReplay();
+    case 'stopReplay': return isDemo(e.identity) ? { ok: false, code: DEMO_NOT_ALLOWED } : stopReplay(); // team desk accounts only
     case 'getReplay': return getReplay();
     default: throw new Error(`Unknown field ${e.fieldName}`);
   }
