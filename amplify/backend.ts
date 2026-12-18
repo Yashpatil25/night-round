@@ -4,14 +4,17 @@ import { AttributeType, BillingMode, Table } from 'aws-cdk-lib/aws-dynamodb';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { CfnFunction } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
+import { Choice, Condition, DefinitionBody, IntegrationPattern, JsonPath, Pass, StateMachine, StateMachineType, Succeed, TaskInput, Timeout, Wait, WaitTime } from 'aws-cdk-lib/aws-stepfunctions';
+import { LambdaInvoke } from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
 import type { IConstruct } from 'constructs';
 import { auth } from './auth/resource';
 import { data } from './data/resource';
+import { lifecycle } from './functions/lifecycle/resource';
 import { mutations } from './functions/mutations/resource';
 import { simulate } from './functions/simulate/resource';
 
-const backend = defineBackend({ auth, data, mutations, simulate });
+const backend = defineBackend({ auth, data, mutations, simulate, lifecycle });
 
 // R1: every resource in every nested stack carries project=winter-hacks.
 Tags.of(backend.stack).add('project', 'winter-hacks');
@@ -61,8 +64,57 @@ new AwsCustomResource(Stack.of(simLambda), 'SimPrecompute', {
   installLatestAwsSdk: false,
 });
 
+// ---- Case lifecycle (§4.4, §6.5): one Standard execution per case, started with { spotId, timeScale }.
+// Offer → (no accept in 3 min) amber → (5 min if risk ≥ 50, else 10 min) reassign: van blocked, bed kept → offer the next van.
+// No van at all → red, retried up to 4 times, then left with the operator. Every step goes through AppSync (caseStep) so
+// onChange fires; acceptOffer / recordOutcome resume the waiting task. Waits come from the plan step, already × timeScale.
+const lifecycleFn = backend.lifecycle.resources.lambda;
+const sfStack = Stack.of(lifecycleFn);
+tables.Spot.grantReadData(lifecycleFn);
+backend.lifecycle.addEnvironment('SPOT_TABLE', tables.Spot.tableName);
+const step = (id: string, name: string, wait: boolean, timeoutPath?: string) =>
+  new LambdaInvoke(sfStack, id, {
+    lambdaFunction: lifecycleFn,
+    payload: TaskInput.fromObject({
+      spotId: JsonPath.stringAt('$.spotId'), step: name, timeScale: JsonPath.numberAt('$.timeScale'),
+      ...(wait ? { token: JsonPath.taskToken } : {}),
+    }),
+    // CDK forbids payloadResponseOnly together with an integrationPattern, so set exactly one of them.
+    ...(wait ? { integrationPattern: IntegrationPattern.WAIT_FOR_TASK_TOKEN } : { payloadResponseOnly: true }),
+    resultPath: name === 'plan' ? '$.t' : '$.r',
+    ...(timeoutPath ? { taskTimeout: Timeout.at(timeoutPath) } : {}),
+  });
+const done = new Succeed(sfStack, 'Done');
+const leftWithOperator = new Succeed(sfStack, 'LeftWithOperator', { comment: 'still red after the retries: the operator has the case' });
+const planStep = step('Plan', 'plan', false);
+const offerStep = step('Offer', 'offer', true, '$.t.offer');
+const remindStep = step('Remind', 'remind', true, '$.t.remind');
+const reassignStep = step('Reassign', 'reassign', false);
+const awaitOutcome = step('AwaitOutcome', 'await_outcome', true, '$.t.outcome');
+const red = new Pass(sfStack, 'Red', { parameters: {
+  'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', 't.$': '$.t', 'redTries.$': 'States.MathAdd($.redTries, 1)' } });
+const redWait = new Wait(sfStack, 'RedRetryWait', { time: WaitTime.secondsPath('$.t.redRetry') });
+red.next(new Choice(sfStack, 'RetryRed?').when(Condition.numberGreaterThanEquals('$.redTries', 4), leftWithOperator).otherwise(redWait));
+redWait.next(planStep);
+awaitOutcome.addCatch(done, { errors: ['States.Timeout'], resultPath: '$.err' }).next(done);
+offerStep.addCatch(remindStep, { errors: ['States.Timeout'], resultPath: '$.err' });
+remindStep.addCatch(reassignStep, { errors: ['States.Timeout'], resultPath: '$.err' });
+remindStep.next(awaitOutcome); // accepted during amber, or NOT_OFFERED (accepted in the gap)
+reassignStep.next(new Choice(sfStack, 'Reassigned?').when(Condition.stringEquals('$.r.code', 'OK'), planStep).otherwise(awaitOutcome));
+planStep.next(offerStep);
+offerStep.next(new Choice(sfStack, 'Offered?')
+  .when(Condition.stringEquals('$.r.result', 'accepted'), awaitOutcome)
+  .when(Condition.stringEquals('$.r.result', 'NO_VAN'), red)
+  .otherwise(done)); // NOT_OPEN: the case was already handled
+const caseLifecycle = new StateMachine(sfStack, 'CaseLifecycle', {
+  stateMachineType: StateMachineType.STANDARD,
+  definitionBody: DefinitionBody.fromChainable(
+    new Pass(sfStack, 'Start', { parameters: { 'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', redTries: 0 } }).next(planStep)),
+});
+caseLifecycle.grantTaskResponse(backend.mutations.resources.lambda);
+
 // Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
-backend.addOutput({ custom: { tables: tableNames } });
+backend.addOutput({ custom: { tables: tableNames, caseLifecycleArn: caseLifecycle.stateMachineArn } });
 
 // R1: 1-day log retention on every Lambda, including Amplify/CDK helper Lambdas that
 // would otherwise create never-expiring /aws/lambda/* log groups on first run.

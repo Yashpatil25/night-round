@@ -1,11 +1,14 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { SendTaskSuccessCommand, SFNClient } from '@aws-sdk/client-sfn';
+import { distanceM } from '../../../core/src/geo';
 import { planOutcome, type HoldGroup, type ShelterBeds } from './beds';
 
 // Every write is a DynamoDB transaction with conditions, so concurrent callers can't break the rules:
 // one acceptance wins (ALREADY_TAKEN for the rest); bed counts never pass the estimated free beds.
 // Each mutation returns a Change (the rows it wrote), which the onChange subscription pushes to /desk and /van.
 
+const sfn = new SFNClient({});
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const T = {
   spot: process.env.SPOT_TABLE!,
@@ -89,7 +92,7 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
         TableName: T.spot,
         Key: { id: spotId },
         ConditionExpression: '#s = :offered AND vanId = :van',
-        UpdateExpression: 'SET #s = :assigned, alert = :none, statusLine = :line, version = version + :one, updatedAt = :t',
+        UpdateExpression: 'SET #s = :assigned, alert = :none, statusLine = :line, version = version + :one, updatedAt = :t REMOVE taskToken',
         ExpressionAttributeNames: S,
         ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':assigned': 'assigned', ':none': 'none', ':line': `Van ${vanId} is on the way.`, ':one': 1, ':t': t },
       },
@@ -106,7 +109,9 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
     },
     { Put: { TableName: T.event, Item: event } },
   ]);
-  return r === 'ok' ? changed(event, { spotId, vanId }) : fail('ALREADY_TAKEN');
+  if (r !== 'ok') return fail('ALREADY_TAKEN');
+  await resume(spot.taskToken, 'accepted');
+  return changed(event, { spotId, vanId });
 }
 
 export async function vanAvailable(vanId: string): Promise<Change> {
@@ -197,12 +202,139 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
         : []),
       { Put: { TableName: T.event, Item: event } },
     ]);
-    if (r === 'ok') return changed(event, { spotId, vanId, shelterIds: plan.map((s) => s.id) });
+    if (r === 'ok') {
+      await resume(spot.taskToken, outcome);
+      return changed(event, { spotId, vanId, shelterIds: plan.map((s) => s.id) });
+    }
   }
   return fail('CONFLICT');
 }
 
-type Args = { spotId?: string; vanId?: string; outcome?: Outcome };
+// ---- Case lifecycle steps, called only by the Step Functions task Lambda (IAM), so every step reaches onChange.
+
+/** Resume a waiting Step Functions task. A token that already timed out or finished is fine: the execution has moved on. */
+async function resume(token: unknown, result: string) {
+  if (typeof token !== 'string') return;
+  try {
+    await sfn.send(new SendTaskSuccessCommand({ taskToken: token, output: JSON.stringify({ result }) }));
+  } catch (e) {
+    console.warn('resume skipped:', (e as Error).name); // the write already happened; the execution self-corrects on its next timeout
+  }
+}
+
+// shortcut: nearest idle van by straight line (enough free seats first), swap for /core dispatch() once #17 lands.
+export function pickVan(spot: Item, vans: Item[]): Item | undefined {
+  const people = (spot.groups as Group[]).reduce((n, g) => n + g.count, 0);
+  const here = { lat: spot.lat as number, lng: spot.lng as number };
+  const idle = vans
+    .filter((v) => v.status === 'idle')
+    .sort((a, b) => distanceM(here, { lat: a.lat as number, lng: a.lng as number }) - distanceM(here, { lat: b.lat as number, lng: b.lng as number }));
+  return idle.find((v) => (v.seats as number) - (v.onboard as number) >= people) ?? idle[0];
+}
+
+const SF = 'Step Functions: escalation';
+
+async function offer(spotId: string, token?: string): Promise<Change> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const spot = await get(T.spot, spotId);
+    if (!spot || spot.status !== 'open') return fail('NOT_OPEN');
+    const van = pickVan(spot, (await db.send(new ScanCommand({ TableName: T.van, ConsistentRead: true }))).Items ?? []);
+    const t = new Date().toISOString();
+    if (!van) {
+      const event = newEvent(spot.night as string, t, 'red_no_van', SF,
+        `${spot.place}: no van can come. Call the crew, borrow a van from another zone, or call 112 if the person is injured or not responding.`, { spotId });
+      const r = await transact([
+        { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: '#s = :open AND version = :v',
+          UpdateExpression: 'SET alert = :red, updatedAt = :t', ExpressionAttributeNames: S,
+          ExpressionAttributeValues: { ':open': 'open', ':v': spot.version, ':red': 'red_no_van', ':t': t } } },
+        { Put: { TableName: T.event, Item: event } },
+      ]);
+      if (r === 'ok') return { ...(await changed(event, { spotId })), code: 'NO_VAN' };
+      continue;
+    }
+    const vanId = van.id as string;
+    const event = newEvent(spot.night as string, t, 'offered', 'Step Functions: offer',
+      `Job offered to van ${vanId}: ${spot.place}. Waiting for the crew to accept.`, { spotId, vanId });
+    const r = await transact([
+      { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: '#s = :open AND version = :v',
+        UpdateExpression: 'SET #s = :offered, vanId = :van, offeredAt = :t, alert = :none, taskToken = :tok, version = version + :one, updatedAt = :t',
+        ExpressionAttributeNames: S,
+        ExpressionAttributeValues: { ':open': 'open', ':v': spot.version, ':offered': 'offered', ':van': vanId, ':t': t, ':none': 'none', ':tok': token ?? null, ':one': 1 } } },
+      { Update: { TableName: T.van, Key: { id: vanId }, ConditionExpression: '#s = :idle AND version = :v',
+        UpdateExpression: 'SET #s = :offered, spotId = :spot, version = version + :one, updatedAt = :t',
+        ExpressionAttributeNames: S,
+        ExpressionAttributeValues: { ':idle': 'idle', ':v': van.version, ':offered': 'offered', ':spot': spotId, ':one': 1, ':t': t } } },
+      { Put: { TableName: T.event, Item: event } },
+    ]);
+    if (r === 'ok') return changed(event, { spotId, vanId });
+  }
+  return fail('CONFLICT');
+}
+
+/** Amber: a louder alert, the case stays with the same van. Alerts are derived state, so no version bump. */
+async function remind(spotId: string, token?: string): Promise<Change> {
+  const spot = await get(T.spot, spotId);
+  const vanId = spot?.vanId as string | undefined;
+  if (!spot || spot.status !== 'offered' || !vanId) return fail('NOT_OFFERED');
+  const t = new Date().toISOString();
+  const event = newEvent(spot.night as string, t, 'amber', SF,
+    `Van ${vanId} hasn't accepted yet: louder alert sent. The case is amber on the desk.`, { spotId, vanId });
+  const r = await transact([
+    { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: '#s = :offered AND vanId = :van',
+      UpdateExpression: 'SET alert = :amber, taskToken = :tok, updatedAt = :t', ExpressionAttributeNames: S,
+      ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':amber': 'amber', ':tok': token ?? null, ':t': t } } },
+    { Put: { TableName: T.event, Item: event } },
+  ]);
+  return r === 'ok' ? changed(event, { spotId, vanId }) : fail('NOT_OFFERED');
+}
+
+/** The silent van is blocked; the case goes back to open, keeping its queue place (createdAt) and its held beds (groups untouched). */
+async function reassign(spotId: string): Promise<Change> {
+  const spot = await get(T.spot, spotId);
+  const vanId = spot?.vanId as string | undefined;
+  if (!spot || spot.status !== 'offered' || !vanId) return fail('NOT_OFFERED');
+  const t = new Date().toISOString();
+  const event = newEvent(spot.night as string, t, 'reassigned', SF,
+    `Van ${vanId} didn't answer: reassigning. The case keeps its place and its held bed. Van ${vanId} gets no new jobs until its crew taps "I'm available".`,
+    { spotId, vanId });
+  const r = await transact([
+    { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: '#s = :offered AND vanId = :van',
+      UpdateExpression: 'SET #s = :open, alert = :none, reofferCount = reofferCount + :one, version = version + :one, updatedAt = :t REMOVE vanId, offeredAt, taskToken',
+      ExpressionAttributeNames: S,
+      ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':open': 'open', ':none': 'none', ':one': 1, ':t': t } } },
+    { Update: { TableName: T.van, Key: { id: vanId }, ConditionExpression: 'spotId = :spot',
+      UpdateExpression: 'SET #s = :blocked, version = version + :one, updatedAt = :t REMOVE spotId', ExpressionAttributeNames: S,
+      ExpressionAttributeValues: { ':spot': spotId, ':blocked': 'blocked', ':one': 1, ':t': t } } },
+    { Put: { TableName: T.event, Item: event } },
+  ]);
+  return r === 'ok' ? changed(event, { spotId, vanId }) : fail('NOT_OFFERED');
+}
+
+/** Park the token on the spot; recordOutcome resumes it. */
+async function awaitOutcome(spotId: string, token?: string): Promise<Change> {
+  try {
+    await db.send(new UpdateCommand({ TableName: T.spot, Key: { id: spotId }, ConditionExpression: '#s IN (:assigned, :picked)',
+      UpdateExpression: 'SET taskToken = :tok', ExpressionAttributeNames: S,
+      ExpressionAttributeValues: { ':assigned': 'assigned', ':picked': 'picked', ':tok': token ?? null } }));
+    return { ok: true, code: 'OK' };
+  } catch (e) {
+    if ((e as Error).name !== 'ConditionalCheckFailedException') throw e;
+    return fail('ALREADY_DONE');
+  }
+}
+
+const STEPS: Record<string, (spotId: string, token?: string) => Promise<Change>> = { offer, remind, reassign, await_outcome: awaitOutcome };
+
+/** Any answer other than OK resumes the waiting task at once (NO_VAN, NOT_OFFERED, ...), so an execution never hangs. */
+export async function caseStep(spotId: string, step: string, token?: string): Promise<Change> {
+  const run = STEPS[step];
+  if (!run) return fail('BAD_STEP');
+  const r = await run(spotId, token);
+  if (r.code !== 'OK') await resume(token, r.code);
+  return r;
+}
+
+type Args = { spotId?: string; vanId?: string; outcome?: Outcome; step?: string; taskToken?: string };
 // Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName).
 type AmplifyEvent = { fieldName: string; arguments: Args };
 
@@ -213,6 +345,7 @@ export const handler = async (event: AmplifyEvent): Promise<Change> => {
     case 'operatorAcceptByPhone': return acceptOffer(a.spotId!, a.vanId!, true);
     case 'vanAvailable': return vanAvailable(a.vanId!);
     case 'recordOutcome': return recordOutcome(a.spotId!, a.outcome!);
+    case 'caseStep': return caseStep(a.spotId!, a.step!, a.taskToken ?? undefined);
     default: throw new Error(`Unknown field ${event.fieldName}`);
   }
 };
