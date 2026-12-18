@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { schema } from '../../data/resource';
-import { badCounts, pickupPlan, splitPlan } from './handler';
+import { badCounts, nobodyOnBoard, pickupPlan, splitPlan } from './handler';
 
 // Jama Masjid area; F = family shelter, W = women's, M1/M2 = men's. Free beds = capacity − lastNightOccupied − held − checkedIn.
 const shelter = (id: string, type: string, free: number, held: number, lat = 28.6507, lng = 77.2334) =>
@@ -81,4 +81,14 @@ test('schema: the #28 signatures; recordPickup for van + desk, splitGroup for de
   assert.equal(line('splitGroup'), 'splitGroup(spotId: ID!, groupIndex: Int): Change @function(name: \"FnSplitGroup\") @auth(rules: [{allow: groups, groups: [\"desk\"]}])');
   const subscribe = /onChange[\s\S]*?mutations: \[([^\]]*)\]/.exec(sdl)?.[1] ?? '';
   assert.ok(subscribe.includes('recordPickup') && subscribe.includes('splitGroup'), subscribe);
+});
+
+test('outcome inside with nobody on board (NOBODY_ON_BOARD): the only group found more people than any shelter has room for', () => {
+  const plan = pickupPlan(spot([group('family', 3, 'F')]), [shelter('F', 'family', 0, 3)], [4]);
+  assert.equal(plan.riding, 0);
+  assert.equal(plan.alert, 'red_no_bed');
+  assert.equal(nobodyOnBoard(plan.groups), true, 'the family stays at the spot: "inside" must not close it');
+  assert.equal(nobodyOnBoard([group('family', 3, 'F')]), false, 'assigned, all beds held: rides');
+  assert.equal(nobodyOnBoard([{ ...group('woman', 0), heldBeds: 0 }, group('man', 2)]), true, 'one group found empty, the other has no bed');
+  assert.equal(nobodyOnBoard([{ ...group('woman', 0), heldBeds: 0 }, group('man', 1, 'M1')]), false);
 });

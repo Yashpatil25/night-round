@@ -197,12 +197,17 @@ export function spotOutcomeUpdate(version: number, groups: Group[], outcome: Out
     ExpressionAttributeNames: S, ExpressionAttributeValues: { ':v': version, ...update.ExpressionAttributeValues, ':one': 1, ':t': t } } };
 }
 
+/** Nobody rides: every group was found empty or has no bed (e.g. the crew found more people than any shelter has room for). */
+export const nobodyOnBoard = (groups: Group[]) => !groups.some((g) => g.count > 0 && rides(g));
+
 /** Optimistic locking on every row's `version`; if any row changed since we read it, re-read and re-check. */
 export async function recordOutcome(spotId: string, outcome: Outcome, attempts = 5): Promise<Change> {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const spot = await get(T.spot, spotId);
     if (!spot) return fail('NOT_FOUND');
     if (spot.status !== 'assigned' && spot.status !== 'picked') return fail('ALREADY_DONE');
+    // "inside" with nobody on board would close the spot and check in no one: the people still at the spot would be dropped.
+    if (outcome === 'inside' && nobodyOnBoard(spot.groups as Group[])) return fail('NOBODY_ON_BOARD');
 
     const t = await clockNow(spot.night as string);
     const o = spotOutcomeUpdate(spot.version as number, spot.groups as Group[], outcome, t);
