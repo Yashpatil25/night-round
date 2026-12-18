@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { defineBackend } from '@aws-amplify/backend';
-import { Aspects, CfnResource, RemovalPolicy, Stack, TagManager, Tags, type IAspect } from 'aws-cdk-lib';
+import { Aspects, CfnResource, Duration, RemovalPolicy, Stack, TagManager, Tags, type IAspect } from 'aws-cdk-lib';
 import { AttributeType, BillingMode, Table } from 'aws-cdk-lib/aws-dynamodb';
 import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { CfnFunction, EventSourceMapping, FilterCriteria, FilterRule, StartingPosition } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
+import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
 import { DefinitionBody, StateMachine, StateMachineType } from 'aws-cdk-lib/aws-stepfunctions';
 import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
 import type { IConstruct } from 'constructs';
@@ -19,8 +20,9 @@ import { mutations } from './functions/mutations/resource';
 import { replay } from './functions/replay/resource';
 import { FIXED_NIGHTS } from './functions/simulate/contract';
 import { simulate } from './functions/simulate/resource';
+import { voice } from './functions/voice/resource';
 
-const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, caseStart, dispatch, replay });
+const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, caseStart, dispatch, replay, voice });
 
 // R1: every resource in every nested stack carries project=winter-hacks.
 Tags.of(backend.stack).add('project', 'winter-hacks');
@@ -164,6 +166,23 @@ tables.Report.grantStreamRead(dispatchFn).applyBefore(new EventSourceMapping(sfS
   target: dispatchFn, eventSourceArn: tables.Report.tableStreamArn!, startingPosition: StartingPosition.LATEST,
   batchSize: 10, retryAttempts: 2, filters: [FilterCriteria.filter({ eventName: FilterRule.isEqual('INSERT') })],
 }));
+
+// getOfferVoice (§6.7, R1): Polly synthesises each distinct job line once; the MP3 is cached in a private bucket by text
+// hash and served through a 15-min presigned URL. SSE-S3 (no KMS), TLS only, no public access; clips expire after 30 days.
+const voiceFn = backend.voice.resources.lambda;
+const voiceBucket = new Bucket(Stack.of(voiceFn), 'VoiceCache', {
+  blockPublicAccess: BlockPublicAccess.BLOCK_ALL, encryption: BucketEncryption.S3_MANAGED, enforceSSL: true,
+  lifecycleRules: [{ expiration: Duration.days(30), abortIncompleteMultipartUploadAfter: Duration.days(1) }],
+  removalPolicy: RemovalPolicy.DESTROY, autoDeleteObjects: true, // a cache: emptied and dropped with the stack (sandbox delete works)
+});
+voiceBucket.grantRead(voiceFn, 'voice/*'); // includes ListBucket, so a missing clip is a 404 (not cached), not a 403
+voiceBucket.grantPut(voiceFn, 'voice/*');
+voiceFn.addToRolePolicy(new PolicyStatement({ actions: ['polly:SynthesizeSpeech'], resources: ['*'] })); // Polly scopes only lexicons; we use none
+tables.Spot.grantReadData(voiceFn);
+tables.Shelter.grantReadData(voiceFn);
+backend.voice.addEnvironment('SPOT_TABLE', tables.Spot.tableName);
+backend.voice.addEnvironment('SHELTER_TABLE', tables.Shelter.tableName);
+backend.voice.addEnvironment('VOICE_BUCKET', voiceBucket.bucketName);
 
 // Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
 backend.addOutput({ custom: { tables: tableNames, caseLifecycleArn: caseLifecycle.stateMachineArn } });
