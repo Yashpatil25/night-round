@@ -1,4 +1,5 @@
 import { a, defineData, type ClientSchema } from '@aws-amplify/backend';
+import { dispatch } from '../functions/dispatch/resource';
 import { lifecycle } from '../functions/lifecycle/resource';
 import { mutations } from '../functions/mutations/resource';
 import { simulate } from '../functions/simulate/resource';
@@ -147,7 +148,8 @@ export const schema = a.schema({
   // Each returns the rows it wrote; onChange pushes them live to /desk and /van.
   // Server-side writes (Step Functions) must also go through AppSync mutations so they reach onChange.
   // Nullable on purpose: onChange inherits this type and is null when a client first subscribes.
-  // code: OK | ALREADY_TAKEN | NOT_BLOCKED | NOT_FOUND | ALREADY_DONE | NO_BED | CONFLICT | NO_VAN | NOT_OPEN | NOT_OFFERED | BAD_STEP
+  // code: OK | ALREADY_TAKEN | NOT_BLOCKED | NOT_FOUND | ALREADY_DONE | NO_BED | CONFLICT | NOT_OPEN | NOT_OFFERED | BAD_STEP
+  //   (caseStep also answers OFFERED | ACCEPTED: the case already moved on, the waiting task resumes with it)
   Change: a.customType({
     ok: a.boolean().required(),
     code: a.string().required(),
@@ -183,12 +185,29 @@ export const schema = a.schema({
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.groups(['van', 'desk'])]),
 
-  // Case lifecycle step (offer | remind | reassign | await_outcome), called only by the Step Functions task Lambda.
+  // Case lifecycle step (queue | red | await_accept | remind | reassign | await_outcome), called only by the Step Functions task Lambda.
   // The real caller is the lifecycle Lambda's IAM role (schema-level allow.resource below). Amplify requires an op-level
   // rule too, so it names a Cognito group that no user is ever put in: no person can call caseStep.
   caseStep: a
     .mutation()
     .arguments({ spotId: a.id().required(), step: a.string().required(), taskToken: a.string() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.group('step-functions-only')]),
+
+  // One spot's result from the dispatcher Lambda (/core dispatch()): risk, bed holds, no-bed alert, van offer. IAM only,
+  // same trick as caseStep. `plan` is AWSJSON: { version, risk, groups, alert, offer?: { vanId, vanVersion, etaMin } }.
+  dispatchSpot: a
+    .mutation()
+    .arguments({ spotId: a.id().required(), plan: a.json().required() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.group('step-functions-only')]),
+
+  // A notice on the desk's event log from the dispatcher Lambda (e.g. "Temperature unavailable: assuming 5°C"). IAM only.
+  deskNotice: a
+    .mutation()
+    .arguments({ night: a.string().required(), text: a.string().required() })
     .returns(a.ref('Change'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.group('step-functions-only')]),
@@ -253,10 +272,10 @@ export const schema = a.schema({
 
   onChange: a
     .subscription()
-    .for([a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep')])
+    .for([a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
     .handler(a.handler.custom({ entry: './onChange.js' }))
     .authorization((allow) => [allow.groups(['desk', 'van'])]),
-}).authorization((allow) => [allow.resource(lifecycle).to(['mutate'])]);
+}).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate'])]);
 
 export type Schema = ClientSchema<typeof schema>;
 

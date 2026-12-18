@@ -5,7 +5,8 @@ import { Amplify } from 'aws-amplify';
 import { generateClient } from 'aws-amplify/data';
 
 // §4.4 / §6.5 ladder, in real seconds; every wait is multiplied by the execution's timeScale (1 live, 1/60 Live replay).
-export const LADDER_S = { offer: 180, remindHighRisk: 120, remindOther: 420, redRetry: 120, outcome: 6 * 3600 };
+export const MIN_NO_VAN_S = 10;
+export const LADDER_S = { offer: 180, remindHighRisk: 120, remindOther: 420, noVan: 120, outcome: 6 * 3600 };
 
 /** Task timeouts for this round of the ladder (Step Functions needs whole seconds, at least 1). */
 export function plan(riskTotal: number, timeScale: number) {
@@ -14,7 +15,9 @@ export function plan(riskTotal: number, timeScale: number) {
   return {
     offer: s(LADDER_S.offer), // amber 3 min after the offer
     remind: s(riskTotal >= 50 ? LADDER_S.remindHighRisk : LADDER_S.remindOther), // reassigned at 5 min (risk ≥ 50) or 10 min
-    redRetry: s(LADDER_S.redRetry),
+    // No van offered within 2 min → red (§4.4). Never under 10 s: at TIME_SCALE 1/60 (2 s) a cold dispatcher run
+    // (~5 s) would lose the race and the desk would flash a false red. Real time (120 s) is unaffected.
+    noVan: Math.max(MIN_NO_VAN_S, s(LADDER_S.noVan)),
     outcome: s(LADDER_S.outcome),
   };
 }
@@ -35,18 +38,23 @@ const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 type Gql = { graphql(o: { query: string; variables: Record<string, unknown> }): Promise<unknown> };
 let client: Gql | undefined;
 
+/** AppSync as this Lambda's IAM role (schema-level allow.resource). Also used by the dispatch Lambda. */
+export async function appsync(): Promise<Gql> {
+  if (!client) {
+    const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(process.env as never);
+    Amplify.configure(resourceConfig, libraryOptions);
+    client = generateClient() as unknown as Gql;
+  }
+  return client;
+}
+
 export const handler = async (e: Input) => {
   if (e.step === 'plan') {
     const spot = (await db.send(new GetCommand({ TableName: process.env.SPOT_TABLE!, Key: { id: e.spotId } }))).Item;
     if (!spot) throw new Error(`spot ${e.spotId} not found`);
     return plan((spot.risk as { total: number }).total, e.timeScale);
   }
-  if (!client) {
-    const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(process.env as never);
-    Amplify.configure(resourceConfig, libraryOptions);
-    client = generateClient() as unknown as Gql;
-  }
-  const res = (await client.graphql({ query: CASE_STEP, variables: { spotId: e.spotId, step: e.step, taskToken: e.token ?? null } })) as {
+  const res = (await (await appsync()).graphql({ query: CASE_STEP, variables: { spotId: e.spotId, step: e.step, taskToken: e.token ?? null } })) as {
     data: { caseStep: { ok: boolean; code: string } };
   };
   return { ok: res.data.caseStep.ok, code: res.data.caseStep.code }; // the full rows went to onChange; Step Functions needs only the code

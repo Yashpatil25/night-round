@@ -33,3 +33,28 @@ export function planOutcome(
   }
   return [...next.values()];
 }
+
+/**
+ * New `held` per shelter when a spot's holds change from `before` to `after` (the dispatcher's bed holds).
+ * Only shelters whose held count changes are returned. 'NO_BED' if a shelter that gains holds would go past
+ * its estimated free beds (capacity − lastNightOccupied − checkedIn); releasing holds never fails.
+ */
+export function planHolds(before: HoldGroup[], after: HoldGroup[], shelters: Map<string, ShelterBeds>): ShelterBeds[] | 'NO_BED' {
+  const delta = new Map<string, number>();
+  const add = (gs: HoldGroup[], sign: number) => {
+    for (const g of gs) if (g.holdShelterId && g.heldBeds) delta.set(g.holdShelterId, (delta.get(g.holdShelterId) ?? 0) + sign * g.heldBeds);
+  };
+  add(before, -1);
+  add(after, 1);
+  const out: ShelterBeds[] = [];
+  for (const [id, d] of delta) {
+    if (d === 0) continue;
+    const s = shelters.get(id);
+    if (!s) return 'NO_BED';
+    const held = s.held + d;
+    if (held < 0) throw new Error(`held would go negative at ${id}`);
+    if (d > 0 && held + s.checkedIn > s.capacity - s.lastNightOccupied) return 'NO_BED';
+    out.push({ ...s, held });
+  }
+  return out;
+}

@@ -1,15 +1,14 @@
-import { Choice, Condition, IntegrationPattern, JsonPath, Pass, Succeed, TaskInput, Timeout, Wait, WaitTime, type IChainable } from 'aws-cdk-lib/aws-stepfunctions';
+import { Choice, Condition, Fail, IntegrationPattern, JsonPath, Pass, Succeed, TaskInput, Timeout, type IChainable } from 'aws-cdk-lib/aws-stepfunctions';
 import { LambdaInvoke } from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import type { Construct } from 'constructs';
 
-// ---- Case lifecycle (§4.4, §6.5): one Standard execution per case, started with { spotId, timeScale }.
-// Offer → (no accept in 3 min) amber → (5 min if risk ≥ 50, else 10 min) reassign: van blocked, bed kept → offer the next van.
-// No van at all → red, retried up to 4 times, then left with the operator. Every step goes through AppSync (caseStep) so
-// onChange fires; acceptOffer / recordOutcome resume the waiting task. Waits come from the plan step, already × timeScale.
-// In its own file so the unit test can render the same chain to ASL.
-export const RED_TRIES = 4;
-
+// ---- Case lifecycle (§4.4, §6.5): one Standard execution per case, started with { spotId, timeScale } by case-start.
+// The dispatcher Lambda (/core dispatch()) makes every offer; the case waits for it in Queue, with no polling:
+//   Queue → (offered) AwaitAccept → (no accept in 3 min) Remind, amber → (5 min if risk ≥ 50, else 10 min) Reassign:
+//   van blocked, bed kept, case open again → Queue.  No offer within 2 min → Red, still waiting for the dispatcher,
+//   which runs again when a van becomes free. Every step goes through AppSync (caseStep) so onChange fires.
+// Waits come from the plan step, already × timeScale. In its own file so the unit test can render the same chain to ASL.
 export function caseLifecycleChain(scope: Construct, fn: IFunction): IChainable {
   const step = (id: string, name: string, wait: boolean, timeoutPath?: string) =>
     new LambdaInvoke(scope, id, {
@@ -24,26 +23,38 @@ export function caseLifecycleChain(scope: Construct, fn: IFunction): IChainable 
       ...(timeoutPath ? { taskTimeout: Timeout.at(timeoutPath) } : {}),
     });
   const done = new Succeed(scope, 'Done');
-  const leftWithOperator = new Succeed(scope, 'LeftWithOperator', { comment: 'still red after the retries: the operator has the case' });
+  const leftWithOperator = new Succeed(scope, 'LeftWithOperator', { comment: 'red and no van for the whole outcome window: the operator has the case' });
   const planStep = step('Plan', 'plan', false);
-  const offerStep = step('Offer', 'offer', true, '$.t.offer');
-  const remindStep = step('Remind', 'remind', true, '$.t.remind');
-  const reassignStep = step('Reassign', 'reassign', false);
+  const queue = step('Queue', 'queue', true, '$.t.noVan');
+  const red = step('Red', 'red', true, '$.t.outcome');
+  const awaitAccept = step('AwaitAccept', 'await_accept', true, '$.t.offer');
+  const remind = step('Remind', 'remind', true, '$.t.remind');
+  const reassign = step('Reassign', 'reassign', false);
   const awaitOutcome = step('AwaitOutcome', 'await_outcome', true, '$.t.outcome');
-  const red = new Pass(scope, 'Red', { parameters: {
-    'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', 't.$': '$.t', 'redTries.$': 'States.MathAdd($.redTries, 1)' } });
-  const redWait = new Wait(scope, 'RedRetryWait', { time: WaitTime.secondsPath('$.t.redRetry') });
-  red.next(new Choice(scope, 'RetryRed?').when(Condition.numberGreaterThanEquals('$.redTries', RED_TRIES), leftWithOperator).otherwise(redWait));
-  redWait.next(planStep);
-  awaitOutcome.addCatch(done, { errors: ['States.Timeout'], resultPath: '$.err' }).next(done);
-  offerStep.addCatch(remindStep, { errors: ['States.Timeout'], resultPath: '$.err' });
-  remindStep.addCatch(reassignStep, { errors: ['States.Timeout'], resultPath: '$.err' });
-  remindStep.next(awaitOutcome); // accepted during amber, or NOT_OFFERED (accepted in the gap)
-  reassignStep.next(new Choice(scope, 'Reassigned?').when(Condition.stringEquals('$.r.code', 'OK'), planStep).otherwise(awaitOutcome));
-  planStep.next(offerStep);
-  offerStep.next(new Choice(scope, 'Offered?')
-    .when(Condition.stringEquals('$.r.result', 'accepted'), awaitOutcome)
-    .when(Condition.stringEquals('$.r.result', 'NO_VAN'), red)
-    .otherwise(done)); // NOT_OPEN: the case was already handled
-  return new Pass(scope, 'Start', { parameters: { 'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', redTries: 0 } }).next(planStep);
+
+  // Queue and Red resume with OFFERED (dispatcher), or at once with ACCEPTED / NOT_OPEN if the case already moved on.
+  const routed = new Choice(scope, 'Offered?')
+    .when(Condition.stringEquals('$.r.result', 'OFFERED'), awaitAccept)
+    .when(Condition.stringEquals('$.r.result', 'ACCEPTED'), awaitOutcome)
+    .otherwise(done);
+  planStep.next(queue);
+  queue.addCatch(red, { errors: ['States.Timeout'], resultPath: '$.err' }).next(routed);
+  red.addCatch(leftWithOperator, { errors: ['States.Timeout'], resultPath: '$.err' }).next(routed);
+  // AwaitAccept resumes with the crew's 'accepted', or at once with where the case stands. NOT_OPEN means the offer is
+  // gone (the spot is open again, or closed): queue again; for a closed spot Queue answers NOT_OPEN and the run ends.
+  awaitAccept.addCatch(remind, { errors: ['States.Timeout'], resultPath: '$.err' })
+    .next(new Choice(scope, 'Reopened?').when(Condition.stringEquals('$.r.result', 'NOT_OPEN'), planStep).otherwise(awaitOutcome));
+  remind.addCatch(reassign, { errors: ['States.Timeout'], resultPath: '$.err' }).next(awaitOutcome); // accepted during amber
+  reassign.next(new Choice(scope, 'Reassigned?').when(Condition.stringEquals('$.r.code', 'OK'), planStep).otherwise(awaitOutcome));
+  // REOPENED: the van took the people with beds; the others at the spot still need one (red_no_bed), so queue them again.
+  awaitOutcome.addCatch(done, { errors: ['States.Timeout'], resultPath: '$.err' })
+    .next(new Choice(scope, 'OthersWaiting?').when(Condition.stringEquals('$.r.result', 'REOPENED'), planStep).otherwise(done));
+
+  // A step that throws (AppSync error, transaction conflicts that never settle) puts the case back in the queue instead of
+  // ending its run. At most 3 times, so a lasting bug can't loop through the 4,000 free transitions.
+  const stepFailed = new Pass(scope, 'StepFailed', { parameters: { 'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', 'fails.$': 'States.MathAdd($.fails, 1)' } });
+  stepFailed.next(new Choice(scope, 'TryAgain?').when(Condition.numberLessThanEquals('$.fails', 3), planStep)
+    .otherwise(new Fail(scope, 'GaveUp', { error: 'StepFailed', cause: 'a lifecycle step failed 4 times; the case stays on the desk with the operator' })));
+  for (const s of [queue, red, awaitAccept, remind, reassign, awaitOutcome]) s.addCatch(stepFailed, { errors: ['States.TaskFailed'], resultPath: '$.err' });
+  return new Pass(scope, 'Start', { parameters: { 'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', fails: 0 } }).next(planStep);
 }
