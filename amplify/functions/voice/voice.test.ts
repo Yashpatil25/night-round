@@ -7,25 +7,35 @@ process.env.SPOT_TABLE = 'Spot'; process.env.SHELTER_TABLE = 'Shelter'; process.
 const { DynamoDBDocumentClient } = await import('@aws-sdk/lib-dynamodb');
 const { PollyClient } = await import('@aws-sdk/client-polly');
 const { S3Client } = await import('@aws-sdk/client-s3');
-const { clipKey, groupLine, handler, MAX_TEXT, URL_TTL_S, voiceText } = await import('./handler');
+const { clipKey, CLIP_VERSION, groupLine, handler, MAX_TEXT, SPOKEN_SHELTER, URL_TTL_S, voiceText } = await import('./handler');
 
-test('voiceText: the job line by fixed rules, in romanised Hindi, with the held shelters', () => {
-  const name = (id: string) => ({ NS113: 'Kashmere Gate' } as Record<string, string>)[id];
-  assert.equal(voiceText({ place: 'Jama Masjid gate 1', groups: [{ category: 'woman', count: 1, holdShelterId: 'NS113' }] }, name),
-    'Naya kaam: Jama Masjid gate 1. Ek mahila, akeli. Bed booked: Kashmere Gate.');
-  assert.equal(voiceText({ place: 'Lahori Gate', groups: [
-    { category: 'man', count: 2, elderly: true, holdShelterId: 'NS007' }, { category: 'family', count: 3, holdShelterId: 'NS113' },
-    { category: 'child', count: 1, holdShelterId: 'NS113' }] }, name),
-  'Naya kaam: Lahori Gate. Do buzurg aadmi. Ek parivar, teen log. Ek bachcha. Bed booked: NS007, Kashmere Gate.', 'unknown name → the NS code; each shelter once');
-  assert.equal(voiceText({ place: 'X', groups: [{ category: 'woman', count: 12 }] }, name), 'Naya kaam: X. 12 mahilayen. Bed abhi booked nahi.');
-  assert.equal(groupLine({ category: 'woman', count: 1, elderly: true }), 'Ek buzurg mahila, akeli');
-  assert.ok(voiceText({ place: 'y'.repeat(1000), groups: [] }, name).length <= MAX_TEXT, 'R1: Polly characters capped');
+const SPOT = { place: 'Lahori Gate', groups: [{ category: 'man' as const, count: 1, holdShelterId: 'NS066' }, { category: 'woman' as const, count: 1, elderly: true, holdShelterId: 'NS113' }] };
+const OFFICIAL = (id: string) => ({ NS066: 'Hall No. 4, Fatehpuri', NS113: 'Jama Masjid ( iii ) Family', NS900: 'Test (Old) Shelter, Gate-2' } as Record<string, string>)[id];
+
+test('voiceText: romanised for the screen, Devanagari for Polly; spoken shelter names joined with "aur" / "और"', () => {
+  assert.equal(voiceText(SPOT, OFFICIAL), 'Naya kaam: Lahori Gate. Ek aadmi. Ek buzurg mahila, akeli. Bed booked: Fatehpuri Hall 4 aur Jama Masjid teen family.');
+  assert.equal(voiceText(SPOT, OFFICIAL, 'deva'), 'नया काम: Lahori Gate। एक आदमी। एक बुज़ुर्ग महिला, अकेली। बेड बुक: फ़तेहपुरी हॉल चार और जामा मस्जिद तीन फ़ैमिली।');
+  assert.equal(voiceText({ place: 'Jama Masjid gate 1', groups: [
+    { category: 'man', count: 2, elderly: true, holdShelterId: 'NS900' }, { category: 'family', count: 3, holdShelterId: 'NS007' },
+    { category: 'child', count: 1, holdShelterId: 'NS007' }] }, OFFICIAL),
+  'Naya kaam: Jama Masjid gate 1. Do buzurg aadmi. Ek parivar, teen log. Ek bachcha. Bed booked: Test Old Shelter Gate 2 aur Lahori Gate.', 'no entry → official name without punctuation; each shelter once');
+  assert.equal(voiceText({ place: 'X', groups: [{ category: 'woman', count: 12 }] }, OFFICIAL, 'deva'), 'नया काम: X। 12 महिलाएं। बेड अभी बुक नहीं।');
+  assert.equal(groupLine({ category: 'family', count: 4 }, 'deva'), 'एक परिवार, चार लोग');
+  assert.ok(voiceText({ place: 'y'.repeat(1000), groups: [] }, OFFICIAL, 'deva').length <= MAX_TEXT, 'R1: Polly characters capped');
 });
 
-test('clipKey: same text → same key; another text → another key', () => {
+test('spoken shelter names: all 15 district shelters, no commas or brackets', async () => {
+  const { readFileSync } = await import('node:fs');
+  const shelters = JSON.parse(readFileSync(new URL('../../../data/shelters.json', import.meta.url), 'utf8')) as { id: string }[];
+  assert.deepEqual(Object.keys(SPOKEN_SHELTER).sort(), shelters.map((x) => x.id).sort());
+  for (const names of Object.values(SPOKEN_SHELTER)) for (const n of names) assert.doesNotMatch(n, /[,()[\]]/);
+});
+
+test('clipKey: versioned; same spoken line → same key, another → another', () => {
   assert.equal(clipKey('a'), clipKey('a'));
   assert.notEqual(clipKey('a'), clipKey('b'));
-  assert.match(clipKey('a'), /^voice\/[0-9a-f]{64}\.mp3$/);
+  assert.match(clipKey('a'), new RegExp(`^voice/v${CLIP_VERSION}/[0-9a-f]{64}\\.mp3$`));
+  assert.ok(CLIP_VERSION >= 2, 'v1 clips (romanised, comma lists) are never reused');
 });
 
 test('getOfferVoice: Polly once per distinct text, then the S3 copy; null without an offer or assignment', async () => {
@@ -40,11 +50,12 @@ test('getOfferVoice: Polly once per distinct text, then the S3 copy; null withou
     ({ Item: c.input.TableName === 'Spot' ? spots[c.input.Key.id] : { id: c.input.Key.id, name: 'Kashmere Gate' } })) as never;
   PollyClient.prototype.send = (async (c: { input: { Text: string; VoiceId: string; Engine: string; LanguageCode: string } }) => {
     calls.push(`polly ${c.input.VoiceId}/${c.input.Engine}/${c.input.LanguageCode}`);
+    assert.equal(c.input.Text, 'नया काम: Jama Masjid gate 1। एक महिला, अकेली। बेड बुक: जामा मस्जिद तीन फ़ैमिली।', 'Polly speaks the Devanagari line');
     return { AudioStream: { transformToByteArray: async () => new Uint8Array([1, 2, 3]) } };
   }) as never;
   S3Client.prototype.send = (async (c: { constructor: { name: string }; input: { Key: string; ContentType?: string } }) => {
     const kind = c.constructor.name;
-    calls.push(`${kind} ${c.input.Key === clipKey('Naya kaam: Jama Masjid gate 1. Ek mahila, akeli. Bed booked: Kashmere Gate.') ? 'clip' : c.input.Key}`);
+    calls.push(`${kind} ${c.input.Key === clipKey('नया काम: Jama Masjid gate 1। एक महिला, अकेली। बेड बुक: जामा मस्जिद तीन फ़ैमिली।') ? 'clip' : c.input.Key}`);
     if (kind === 'HeadObjectCommand' && !stored.has(c.input.Key)) throw Object.assign(new Error('NotFound'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } });
     if (kind === 'PutObjectCommand') { assert.equal(c.input.ContentType, 'audio/mpeg'); stored.add(c.input.Key); }
     return {};
@@ -52,7 +63,7 @@ test('getOfferVoice: Polly once per distinct text, then the S3 copy; null withou
   try {
     const first = await handler({ fieldName: 'getOfferVoice', arguments: { spotId: 's1' } });
     assert.equal(first?.cached, false);
-    assert.equal(first?.text, 'Naya kaam: Jama Masjid gate 1. Ek mahila, akeli. Bed booked: Kashmere Gate.');
+    assert.equal(first?.text, 'Naya kaam: Jama Masjid gate 1. Ek mahila, akeli. Bed booked: Jama Masjid teen family.', 'the screen gets the romanised line');
     const url = new URL(first!.url);
     assert.equal(url.searchParams.get('X-Amz-Expires'), String(URL_TTL_S), 'presigned for 15 min');
     assert.match(url.hostname, /^voice-bucket\./);
