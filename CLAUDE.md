@@ -400,18 +400,18 @@ export interface TravelTimes { minutes(from: [number, number], to: [number, numb
 ```
 
 ### 6.3 Core functions (`/core`, owned by A, pure and deterministic, no I/O)
-`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId) → state` · `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → {released, extraBooked}` · `async simulate({ gen: GeneratedNight, shelters, strategy: 'nr'|'base', tempByHour, edits?, travel? }) → { timeline, metrics }` (`tempByHour`: that night's archived hourly °C) · `generateNight(seed, config) → GeneratedNight` (`{ night, date, seed, reports, truth, vans, script }`: the reports plus the generator's ground truth, vans and scripted moments)
+`keywordFill(note) → Partial<Report>` · `addReport(state, report) → {state, spotId, merged: 'same'|'different'|'new'}` · `splitGroup(state, spotId, groupIndex?) → state` · `risk(spot, reports, tempC, now) → Risk` (rescore never changes `version`) · `holdBeds(state, spotId) → ok|no_bed` · `dispatch(state, now, travel) → Offer[]` · `baselineDispatch(...)` · `escalationTick(state, now) → DeskEvent[]` · `crewCount(state, spotId, actual) → { state, released, extraBooked, alerted }` · `async simulate({ gen: GeneratedNight, shelters, strategy: 'nr'|'base', tempByHour, edits?, travel? }) → { timeline, metrics }` (`tempByHour`: that night's archived hourly °C) · `generateNight(seed, config) → GeneratedNight` (`{ night, date, seed, reports, truth, vans, script }`: the reports plus the generator's ground truth, vans and scripted moments)
 
 ### 6.4 API (Amplify Data / AppSync; owned by B, documented in `shared/api.md`)
 - **Mutations:**
-  - `submitReport(input) → {spotId, statusToken}`
+  - `submitReport(input) → { ok, code, statusToken, statusLine }`: **a receipt only, never the spot** (no location, groups or risk: a public caller could otherwise probe coordinates for vulnerable people). The server sends the full Change to `/desk` through the IAM-only `reportChange` mutation, so `onChange` still fires.
   - `splitGroup(spotId)` (operator)
   - `acceptOffer(spotId, vanId, taskToken)`: **conditional DynamoDB transaction** (spot.status = offered AND spot.vanId = vanId). A late caller gets `ALREADY_TAKEN`. Transaction conflicts are retried until DynamoDB decides (tested: 10 simultaneous accepts → exactly 1 wins).
   - `operatorAcceptByPhone(spotId, vanId)`
   - `vanAvailable(vanId)`
   - `recordPickup(spotId, vanId, actualCounts)`: releases or extra-books holds.
   - `recordOutcome(spotId, outcome)`: **conditional write** on the bed count (`held`/`checkedIn` never exceed capacity).
-  - `startReplay(date, seed, timeScale)`, `stopReplay()`
+  - `startReplay(date, seed, timeScale?) → ReplayRun` (fixed nights, seed 1–20, timeScale 1/120–1, default 1/60), `stopReplay() → ReplayRun`, `getReplay() → ReplayRun | null` (shared/api.md). **Team desk accounts only: demo accounts get `DEMO_NOT_ALLOWED` on `startReplay` and `stopReplay`**, because a replay resets every shelter's held/checkedIn (demo data only, never production shelter data with real cases). `getReplay` is open to every desk account.
 - **Queries:** `listSpots`, `listVans`, `listShelters`, `listEvents` (Amplify generates `listEventByNightAndT`), `getStatus(token)` (the status line only), **`simulateNight(date, seed, strategy, edits?) → {timeline, metrics}`**, **`compareNights(date, seeds[]) → metrics table`**
 - **Public `simulateNight` cost cap (no WAF):** it accepts only a **fixed set of nights and seeds** (e.g. 3 nights × 20 seeds), all **precomputed and served from the DynamoDB cache**. Interactive edits are size-capped. Repeat clicks cost nothing.
 - **Subscriptions:** all writes go through AppSync mutations, and an `onChange` subscription pushes changed spot/van/shelter/event rows live to `/desk` and `/van` (direct Lambda→DynamoDB writes would not trigger subscriptions). Events are readable by the desk and van groups (no personal data in them).
@@ -488,7 +488,7 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
   - woman at 23:00 + woman at 00:40 with men reported in between → **2 women**, not one
   - invalid timestamp or coordinates (incl. NaN) → clear error, never merged
   - the worked example in §16 reproduces exactly
-  - **wrong merges across the 20 reference nights stay at the measured 3 (of 780 groups) or fewer** (the generator knows the true people; the number is pinned in a test, so any change is seen)
+  - **wrong merges are pinned at exactly 3 of 780 groups (8 missed)** over the 20 reference nights in `core/test/generate.test.ts` (the generator knows the true people). Any change, up or down, fails the test and has to be explained.
 - **Crew count (A):** fewer people found → the extra holds are released; more people → extra beds are booked or the operator is alerted. Holds never go negative or over capacity.
 - **Dispatcher (A):**
   - never an incompatible shelter (woman → women/family; child → family/women; family → family; man → men)
@@ -614,7 +614,7 @@ Read CLAUDE.md fully (v2). I am <NAME>, role C (Frontend, data and video). Follo
 ---
 
 ## 16. Changelog
-- **v2.3.2 (18 Dec):** merge rule tightened to 75 m + matching flags (§4.1, §9), wrong-merge target = the measured 3 in 780 groups (#23); `generateNight` returns `GeneratedNight` and `simulate()` is async and takes one (§6.3); Open-Meteo (CC BY 4.0) and OpenStreetMap (ODbL) credits (R9).
+- **v2.3.2 (18 Dec):** merge rule tightened to 75 m + matching flags (§4.1, §9), wrong-merge target = the measured 3 in 780 groups (#23); `generateNight` returns `GeneratedNight` and `simulate()` is async and takes one (§6.3); Open-Meteo (CC BY 4.0) and OpenStreetMap (ODbL) credits (R9); wrong merges pinned at exactly 3 of 780 (8 missed) in core/test/generate.test.ts (§9); `crewCount` → `{ state, released, extraBooked, alerted }` and `splitGroup(state, spotId, groupIndex?)` (§6.3); `submitReport` returns a receipt only, the full Change goes through the IAM-only `reportChange`; `startReplay` / `stopReplay` / `getReplay` per shared/api.md, team desk accounts only (demo → `DEMO_NOT_ALLOWED`) (§6.4).
 - **v2.3.1 (17 Dec, 17:00):** `acceptOffer` checks status + vanId (matches the code); `risk(spot, reports, tempC, now)`; a single non-author approval is enough when only one teammate is available (R7); lockfile + integration-test note (§7 B).
 - **v2.3 (17 Dec, 16:45):** roles and roster filled in (A = Vedansh, B = Yash, C = Vinayak); the absence rule (R7); keyword list v2 + precedence (§4.10); group-level 30-min merge window + rejecting invalid reports (§4.1); risk is derived data (no version bump, no NaN) (§4.2); `Event` → `DeskEvent`, the `night` field, `listEvents` (§6.2–6.4); `acceptOffer` as a DynamoDB transaction with retry; writes through AppSync + an `onChange` subscription; replay is Lambda-only (§6.5); public `simulateNight` limited to precomputed seeds (no WAF); root files owned by B + the lockfile overrides; this team's AWS setup (R5); Vinayak away until Fri morning (§7).
 - **v2.2 (17 Dec, 12:50):** added **R9: official rules compliance** (from the rules page dated 16 Dec): verification timing for the fast track, naming every member, credits & licences, the submission checklist, a named submitter.
