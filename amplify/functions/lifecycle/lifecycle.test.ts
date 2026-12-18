@@ -7,7 +7,7 @@ import { DescribeTableCommand, DynamoDBClient, ListTagsOfResourceCommand } from 
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { DescribeExecutionCommand, SFNClient, StartExecutionCommand } from '@aws-sdk/client-sfn';
 import { schema } from '../../data/resource';
-import { pickVan } from '../mutations/handler';
+import { pickVan } from '../mutations/pick-van';
 import { CHANGE, plan } from './handler';
 
 test('plan: the §4.4 ladder in seconds, scaled by timeScale, never under 1 s', () => {
@@ -75,11 +75,14 @@ test('ladder on yashdev: offer → amber → reassign (van blocked, bed kept) �
   // Far from the concurrency tests' vans (~15 km), so the nearest idle vans are ours.
   const at = { lat: 28.72, lng: 77.1 }, t0 = new Date().toISOString();
   const spotId = `${run}-P`, vanA = `${run}-VA`, vanB = `${run}-VB`;
-  const group = { category: 'woman', count: 1, elderly: false, reportIds: [], holdShelterId: 'NS202', heldBeds: 1 };
+  const shelterId = `${run}-S`; // own shelter holding this spot's bed, so the outcome can release it
+  const group = { category: 'woman', count: 1, elderly: false, reportIds: [], holdShelterId: shelterId, heldBeds: 1 };
   const put = async (model: string, item: Record<string, unknown>) => {
     await db.send(new PutCommand({ TableName: tables![model], Item: item }));
     seeded.push([model, item.id as string]);
   };
+  await put('Shelter', { id: shelterId, name: 'Ladder test shelter (synthetic)', ...at, capacity: 10, type: 'women', typeSource: 'name',
+    lastNightOccupied: 0, occupancyDate: '2026-01-05', held: 1, checkedIn: 0, coordSource: 'manual', version: 0, createdAt: t0, updatedAt: t0 });
   await put('Spot', { id: spotId, night: '2026-01-06', ...at, place: 'Ladder test (synthetic)', groups: [group], status: 'open', alert: 'none',
     reofferCount: 0, statusLine: 'Reported. Finding a van and a bed.', createdAt: t0, updatedAt: t0, lastReportAt: t0, version: 0, synthetic: true,
     risk: { total: 60, who: 25, cold: 20, wait: 10, extra: 0, injured: 0 } });
@@ -104,6 +107,7 @@ test('ladder on yashdev: offer → amber → reassign (van blocked, bed kept) �
   assert.equal((await m.acceptOffer(spotId, vanB, false)).code, 'OK');
   await until('execution waiting for the outcome', async () => (await get('Spot', spotId)).taskToken !== undefined);
   assert.equal((await m.recordOutcome(spotId, 'not_found')).code, 'OK');
+  assert.equal((await get('Shelter', shelterId)).held, 0, 'not found: the held bed is released');
   await until('execution SUCCEEDED', async () => (await sfn.send(new DescribeExecutionCommand({ executionArn }))).status === 'SUCCEEDED');
 
   const ev = await db.send(new ScanCommand({ TableName: tables!.Event, FilterExpression: 'spotId = :s', ExpressionAttributeValues: { ':s': spotId }, ConsistentRead: true }));
