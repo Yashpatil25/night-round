@@ -6,6 +6,7 @@ import { addReport, type MergeResult } from '../../../core/src/merge';
 import type { NightState } from '../../../core/src/state';
 import type { Category, Report } from '../../../shared/types';
 import { appsync, CHANGE } from '../lifecycle/handler';
+import { currentRun, isReplayNight, nowFor, running } from '../replay/run';
 import { planHolds, planOutcome, type HoldGroup, type ShelterBeds } from './beds';
 
 // Every write is a DynamoDB transaction with conditions, so concurrent callers can't break the rules:
@@ -42,8 +43,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * so a replayed or demo night never lands under the wall-clock date. */
 export const nightOf = (iso: string) => new Date(Date.parse(iso) + (5.5 - 12) * 3600e3).toISOString().slice(0, 10);
 
+/** The time to write for a night: the replay clock on the running replay's night, the wall clock otherwise. */
+const clockNow = (night: string) => nowFor(db, T.counter, night);
+
 function newEvent(night: string, t: string, kind: string, service: string, text: string, ids: { spotId?: string; vanId?: string }): Item {
-  return { id: crypto.randomUUID(), night, t, kind, service, text, ...ids, synthetic: false, createdAt: t, updatedAt: t, __typename: 'Event' };
+  return { id: crypto.randomUUID(), night, t, kind, service, text, ...ids, synthetic: isReplayNight(night), createdAt: t, updatedAt: t, __typename: 'Event' };
 }
 
 /**
@@ -98,7 +102,7 @@ const noBedLeft = (groups: Group[]) => groups.some((g) => !rides(g));
 export async function acceptOffer(spotId: string, vanId: string, byPhone: boolean): Promise<Change> {
   const spot = await get(T.spot, spotId);
   if (!spot) return fail('ALREADY_TAKEN'); // same answer the condition would give
-  const t = new Date().toISOString();
+  const t = await clockNow(spot.night as string);
   const event = newEvent(spot.night as string, t, 'accepted', 'DynamoDB conditional write',
     byPhone ? `Van ${vanId} accepted by phone (marked by the operator). Only one acceptance can win.`
             : `Van ${vanId} accepted. Only one acceptance can win.`,
@@ -109,7 +113,7 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
         TableName: T.spot,
         Key: { id: spotId },
         ConditionExpression: '#s = :offered AND vanId = :van',
-        UpdateExpression: 'SET #s = :assigned, alert = :alert, statusLine = :line, version = version + :one, updatedAt = :t',
+        UpdateExpression: 'SET #s = :assigned, alert = :alert, statusLine = :line, acceptedAt = :t, version = version + :one, updatedAt = :t',
         ExpressionAttributeNames: S,
         // Groups can't change while offered (holds change only on open spots), so the ones read above are current.
         ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':assigned': 'assigned', ':alert': noBedLeft(spot.groups as Group[]) ? 'red_no_bed' : 'none',
@@ -136,8 +140,11 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
 }
 
 export async function vanAvailable(vanId: string): Promise<Change> {
-  const t = new Date().toISOString();
-  const event = newEvent(nightOf(t), t, 'van_available', 'DynamoDB conditional write', `Van ${vanId}: crew tapped "I'm available". It can get new jobs again.`, { vanId });
+  // A van of the running Live replay reports on the replay's night and clock; any other on the wall-clock night.
+  const run = await currentRun(db, T.counter);
+  const night = running(run) && run.vans.includes(vanId) ? run.night : nightOf(new Date().toISOString());
+  const t = await clockNow(night);
+  const event = newEvent(night, t, 'van_available', 'DynamoDB conditional write', `Van ${vanId}: crew tapped "I'm available". It can get new jobs again.`, { vanId });
   const r = await transact([
     {
       Update: {
@@ -193,7 +200,7 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
     if (!spot) return fail('NOT_FOUND');
     if (spot.status !== 'assigned' && spot.status !== 'picked') return fail('ALREADY_DONE');
 
-    const t = new Date().toISOString();
+    const t = await clockNow(spot.night as string);
     const o = spotOutcomeUpdate(spot.version as number, spot.groups as Group[], outcome, t);
     const ids = [...new Set(o.closed.map((g) => g.holdShelterId).filter((x): x is string => !!x))];
     const rows = await getShelters(ids);
@@ -266,7 +273,7 @@ async function park(spotId: string, token: string | undefined, wantRed: boolean)
   const spot = await get(T.spot, spotId);
   if (spot?.status !== 'open') return fail(movedOn(spot));
   const red = wantRed && spot.alert !== 'red_no_bed'; // no bed is the real reason: keep that alert, the wait is the same
-  const t = new Date().toISOString();
+  const t = await clockNow(spot.night as string);
   const event = red ? newEvent(spot.night as string, t, 'red_no_van', SF,
     `${spot.place}: no van can come yet. Call the crew, borrow a van from another zone, or call 112 if the person is injured or not responding. The dispatcher offers the case as soon as a van is free.`, { spotId }) : undefined;
   const r = await transact([
@@ -296,7 +303,7 @@ async function remind(spotId: string, token?: string): Promise<Change> {
   const spot = await get(T.spot, spotId);
   const vanId = spot?.vanId as string | undefined;
   if (!spot || spot.status !== 'offered' || !vanId) return fail('NOT_OFFERED');
-  const t = new Date().toISOString();
+  const t = await clockNow(spot.night as string);
   const event = newEvent(spot.night as string, t, 'amber', SF,
     `Van ${vanId} hasn't accepted yet: louder alert sent. The case is amber on the desk.`, { spotId, vanId });
   const r = await transact([
@@ -313,7 +320,7 @@ async function reassign(spotId: string): Promise<Change> {
   const spot = await get(T.spot, spotId);
   const vanId = spot?.vanId as string | undefined;
   if (!spot || spot.status !== 'offered' || !vanId) return fail('NOT_OFFERED');
-  const t = new Date().toISOString();
+  const t = await clockNow(spot.night as string);
   const event = newEvent(spot.night as string, t, 'reassigned', SF,
     `Van ${vanId} didn't answer: reassigning. The case keeps its place and its held bed. Van ${vanId} gets no new jobs until its crew taps "I'm available".`,
     { spotId, vanId });
@@ -414,7 +421,7 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
 
     const alert = dispatchAlert(p, spot.alert as string);
     const bump = !!p.offer || holdsChange || alert !== spot.alert;
-    const t = new Date().toISOString();
+    const t = await clockNow(spot.night as string);
     const night = spot.night as string;
     const vanId = p.offer?.vanId;
     const beds = held.filter((s) => s.held > shelters.get(s.id)!.held).map((s) => shelters.get(s.id)!.name ?? s.id);
@@ -450,7 +457,7 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
 
 /** A notice on the desk's event log, from the dispatcher (e.g. the temperature is unavailable). */
 export async function deskNotice(night: string, text: string): Promise<Change> {
-  const event = newEvent(night, new Date().toISOString(), 'notice', DISPATCH, text, {});
+  const event = newEvent(night, await clockNow(night), 'notice', DISPATCH, text, {});
   await transact([{ Put: { TableName: T.event, Item: event } }]);
   return { ok: true, code: 'OK', shelters: [], event };
 }
@@ -554,20 +561,29 @@ export async function submitReport(args: Record<string, unknown>, isPublic: bool
   const now = new Date();
   const report = toReport(args, now, crypto.randomUUID(), randomBytes(16).toString('base64url'));
   if (isPublic && !(await takeReportSlot(now))) return fail('DAILY_LIMIT');
+  const r = await ingest(report, now.toISOString());
+  return r ? receipt(report.statusToken, r.statusLine) : fail('CONFLICT');
+}
+
+/**
+ * Merge one validated report into its night (/core addReport) in one conditional transaction, then push the Change to
+ * onChange. Used by submitReport and by the Live replay feeder (synthetic reports, replay clock). The spot id, or
+ * undefined after 5 conflicting tries. Returns the spot id and its status line (the reporter's first line).
+ */
+export async function ingest(report: Report, t: string): Promise<{ spotId: string; statusLine: string } | undefined> {
   for (let attempt = 0; attempt < 5; attempt++) { // another report or the dispatcher changed the spot: re-read and merge again
     const [spots, reports] = await Promise.all([nightRows(T.spot, report.night), nightRows(T.report, report.night)]);
     const r = addReport({ night: report.night, spots, reports, shelters: [], vans: [] } as unknown as NightState, report);
     const spot = r.state.spots.find((x) => x.id === r.spotId)! as unknown as Item;
     const people = (spot.groups as Group[]).reduce((n, g) => n + g.count, 0);
-    const t = now.toISOString();
     const event = newEvent(report.night, t, 'report', SUBMIT, REPORT_TEXT[r.merged](report.place, people), { spotId: r.spotId });
     const before = spots.find((x) => x.id === r.spotId);
     if ((await transact(reportWrites({ before, spot, report, event, t }))) === 'ok') {
       await publishReport(r.spotId, event.id as string);
-      return receipt(report.statusToken, spot.statusLine as string);
+      return { spotId: r.spotId, statusLine: spot.statusLine as string };
     }
   }
-  return fail('CONFLICT');
+  return undefined;
 }
 
 export type ReporterStatus = { statusLine: string; done: boolean; updatedAt: string };

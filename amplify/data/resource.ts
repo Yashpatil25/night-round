@@ -2,6 +2,7 @@ import { a, defineData, type ClientSchema } from '@aws-amplify/backend';
 import { dispatch } from '../functions/dispatch/resource';
 import { lifecycle } from '../functions/lifecycle/resource';
 import { mutations } from '../functions/mutations/resource';
+import { replay } from '../functions/replay/resource';
 import { simulate } from '../functions/simulate/resource';
 
 // Mirrors shared/types.ts. Clients only READ these tables: every write goes through B's
@@ -300,12 +301,34 @@ export const schema = a.schema({
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.publicApiKey(), allow.groups(['desk'])]),
 
+  // ---- Live replay (§4.9, shared/api.md): a fixed night through the full pipeline, on its own replay clock. Desk only.
+  ReplayRun: a.customType({
+    ok: a.boolean().required(), code: a.string().required(), night: a.string(), date: a.date(), seed: a.integer(), timeScale: a.float(),
+    reports: a.integer(), startedAt: a.datetime(), endsAt: a.datetime(), stoppedAt: a.datetime(),
+  }),
+  startReplay: a
+    .mutation()
+    .arguments({ date: a.date().required(), seed: a.integer().required(), timeScale: a.float() })
+    .returns(a.ref('ReplayRun'))
+    .handler(a.handler.function(replay))
+    .authorization((allow) => [allow.groups(['desk'])]),
+  stopReplay: a
+    .mutation()
+    .returns(a.ref('ReplayRun'))
+    .handler(a.handler.function(replay))
+    .authorization((allow) => [allow.groups(['desk'])]),
+  getReplay: a
+    .query()
+    .returns(a.ref('ReplayRun'))
+    .handler(a.handler.function(replay))
+    .authorization((allow) => [allow.groups(['desk'])]),
+
   onChange: a
     .subscription()
     .for([a.ref('reportChange'), a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
     .handler(a.handler.custom({ entry: './onChange.js' }))
     .authorization((allow) => [allow.groups(['desk', 'van'])]),
-}).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate']), allow.resource(mutations).to(['mutate'])]);
+}).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate']), allow.resource(mutations).to(['mutate']), allow.resource(replay).to(['mutate'])]);
 
 export type Schema = ClientSchema<typeof schema>;
 

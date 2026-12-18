@@ -5,6 +5,7 @@ import type { NightState } from '../../../core/src/state';
 import { straightLineTravel } from '../../../core/src/travel';
 import { appsync, CHANGE } from '../lifecycle/handler';
 import type { DispatchPlan } from '../mutations/handler';
+import { archivedTempC, currentRun, isReplayNight, running, timeFor } from '../replay/run';
 
 // Triggers (§4.3), from the table streams with filters in backend.ts: a spot opens (new, or reassigned) or a van
 // becomes idle. Which record fired doesn't matter: every night with an open spot gets one dispatch() pass.
@@ -28,9 +29,9 @@ async function scan(table: string): Promise<Item[]> {
   return out;
 }
 
-// shortcut: Delhi's current temperature (Open-Meteo, keyless) for every night, Live replays included. startReplay must
-// pass its night's archived hourly temperatures instead (see shared/api.md). On an outage the last value is kept;
-// with none, null: the run still dispatches at FALLBACK_TEMP_C, and the desk is told.
+// Delhi's current temperature (Open-Meteo, keyless) for real nights; a Live replay uses its night's archived hourly
+// temperatures (archivedTempC). On an outage the last value is kept; with none, null: the run still dispatches at
+// FALLBACK_TEMP_C, and the desk is told.
 let temp: { c: number; at: number } | undefined;
 export async function tempNow(): Promise<number | null> {
   if (temp && Date.now() - temp.at < 30 * 60e3) return temp.c;
@@ -69,15 +70,20 @@ export const handler = async () => {
   for (let round = 0; round < 3; round++) {
     const [spots, vans, shelters, reports] = await Promise.all(
       [process.env.SPOT_TABLE, process.env.VAN_TABLE, process.env.SHELTER_TABLE, process.env.REPORT_TABLE].map((t) => scan(t!)));
-    const nights = [...new Set(spots.filter((s) => s.status === 'open').map((s) => s.night as string))];
+    // Real nights, and the running Live replay's night (a stopped or finished replay's open spots stay as they are).
+    const run = await currentRun(db, process.env.COUNTER_TABLE!, 0);
+    const live = running(run) ? run : undefined;
+    const nights = [...new Set(spots.filter((s) => s.status === 'open').map((s) => s.night as string))]
+      .filter((n) => !isReplayNight(n) || n === live?.night);
     if (!nights.length) return;
-    const now = new Date().toISOString();
-    const measured = await tempNow();
-    const tempC = measured ?? FALLBACK_TEMP_C;
+    const measured = nights.some((n) => !isReplayNight(n)) ? await tempNow() : null;
     let state = { vans, shelters } as unknown as Pick<NightState, 'vans' | 'shelters'>;
     let conflict = false;
     for (const night of nights) {
-      if (measured === null && !noticed.has(night)) {
+      const now = timeFor(live, night); // the replay clock on the replay's night
+      const reading = isReplayNight(night) ? archivedTempC(live!.date, now) : measured;
+      const tempC = reading ?? FALLBACK_TEMP_C;
+      if (reading === null && !noticed.has(night)) {
         await gql.graphql({ query: DESK_NOTICE, variables: { night, text: TEMP_UNAVAILABLE } });
         noticed.add(night);
       }
