@@ -7,7 +7,7 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 ## Mutations
 | Name | Status | Input | Result / rule |
 |---|---|---|---|
-| `submitReport` | coming | see below | A Change with `statusToken`. Public (API key, capped) + desk. |
+| `submitReport` | coming | see below | A receipt only: `{ ok, code, statusToken, statusLine }`, never the spot. Public (API key, capped) + desk. |
 | `splitGroup` | coming | `spotId, groupIndex?` | Desk only. "These are different people": splits merged groups back into one group per report. |
 | `acceptOffer` | live | `spotId, vanId, taskToken` | **Conditional write:** `spot.status = offered` AND `spot.vanId = vanId`. A late caller gets `ALREADY_TAKEN`. |
 | `operatorAcceptByPhone` | live | `spotId, vanId` | Operator marks a phone acceptance. |
@@ -18,9 +18,10 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 | `stopReplay` | coming | — | Desk only. Stops the running Live replay. |
 | `caseStep` | live | `spotId, step, taskToken?` | Not for the app: IAM only, called by the Step Functions case lifecycle. `step`: `queue` \| `red` \| `await_accept` \| `remind` \| `reassign` \| `await_outcome`. Returns a Change, so `onChange` pushes amber, reassignments and red to `/desk` and `/van`. |
 | `deskNotice` | live | `night, text` | Not for the app: IAM only, from the dispatcher Lambda. Adds a `notice` event to the desk log, e.g. "Temperature unavailable: assuming 5°C" (once per night while the weather service is down and there is no earlier reading). |
+| `reportChange` | coming | `spotId, eventId` | Not for the app: IAM only, called by the mutations Lambda right after `submitReport`'s write, so `onChange` pushes the report's Change (spot, shelters, event kind `report`) to `/desk`. |
 | `dispatchSpot` | live | `spotId, plan` (AWSJSON) | Not for the app: IAM only, called by the dispatcher Lambda (`/core` `dispatch()`) when a spot opens or a van becomes free. One spot's fresh risk, bed holds, `red_no_bed` alert and van offer, in one conditional transaction. Returns a Change (event kinds `offered`, `beds_held`, `red_no_bed`). A partial offer (the van takes only the groups with beds) keeps `alert: red_no_bed` on the offered spot for the people left there. |
 
-`caseStep`, `deskNotice` and `dispatchSpot` are refused (an error, not a code) for every caller except the lifecycle and dispatcher Lambdas' own IAM roles: no signed-in user, API key or other IAM caller.
+`caseStep`, `deskNotice`, `dispatchSpot` and `reportChange` are refused (an error, not a code) for every caller except the lifecycle, dispatcher and mutations Lambdas' own IAM roles: no signed-in user, API key or other IAM caller.
 
 Every mutation returns a Change with `ok` and `code`. Codes: `OK`, `ALREADY_TAKEN`, `NOT_BLOCKED`, `NOT_FOUND`, `ALREADY_DONE`, `NO_BED`, `CONFLICT`, `NOT_OPEN` (the case was already offered or handled), `NOT_OFFERED` (amber/reassign came too late: the offer was already accepted), `BAD_STEP` (unknown step); `caseStep` also answers `OFFERED` / `ACCEPTED` when the case already moved on, and `REOPENED` when an outcome left people at the spot who still need a bed. There is no `NO_VAN` code: with no free van the spot gets `alert: red_no_van` and waits: the dispatcher offers it as soon as a van becomes free.
 
@@ -50,7 +51,7 @@ type Timeline = { night: string; events: DeskEvent[]; frames: { t: string; spots
 
 ## Coming: exact contracts
 
-GraphQL as AppSync will expose it. Every **coming** mutation that returns a Change is added to `onChange`, so the caller must request the full Change selection (see Subscriptions). Invalid input is a GraphQL error whose message starts with the code (e.g. `BAD_REPORT: count must be 1–20`); everything else answers with `ok` + `code`.
+GraphQL as AppSync will expose it. Every **coming** mutation that returns a Change is added to `onChange` (`submitReport` returns a receipt instead; its Change goes out through `reportChange`), so the caller must request the full Change selection (see Subscriptions). Invalid input is a GraphQL error whose message starts with the code (e.g. `BAD_REPORT: count must be 1–20`); everything else answers with `ok` + `code`.
 
 ### submitReport (coming): `/report`
 ```graphql
@@ -61,14 +62,15 @@ submitReport(
   count: Int!,                     # 1–20
   flags: ReportFlagsInput!,        # { elderly, injured, intoxicated, noBlanket }: all Boolean!
   note: String                     # optional, at most 500 characters
-): Change                          # Change gains one nullable field: statusToken: String
+): ReportReceipt
+type ReportReceipt { ok: Boolean!, code: String!, statusToken: String, statusLine: String }   # token and line only when ok
 ```
 - **The fields are the reporter's confirmed ones.** `/report` runs the keyword fill (`/core` `keywordFill`) in the browser and the reporter confirms the fields before sending (§4.10). The server **validates only**: it never re-runs the keyword fill or changes `category`, `count` or `flags`. `note` is stored as sent (desk only; never shown to other reporters).
 - **The server sets** `id`, `t` (now), `night` (the IST evening the report belongs to: before noon IST counts as the previous evening), `statusToken` (16 random bytes, base64url: 22 characters) and `synthetic: false`.
 - It merges the report into a spot (`/core` `addReport`: 150 m / 30 min, group rule in §4.1) in one conditional transaction; a new spot starts its case and the dispatcher runs.
-- **Result:** `ok, code, statusToken, spot, shelters, event` (event kind `report`: new spot, same person, or a different person added). `/report` shows only the status link `/s/<statusToken>`; the rest is for `onChange` (desk).
+- **Result: a receipt only, for every caller (desk included):** `statusToken` (for the link `/s/<statusToken>`) and the first `statusLine`. **Never the spot, its place, groups or risk**: a public caller could otherwise send reports at chosen coordinates to find out where vulnerable people are. `/desk` gets the full Change through `onChange` (the server calls `reportChange` after the write; event kind `report`: new spot, same person, or a different person added).
 - **Codes:** `OK` · `DAILY_LIMIT`: the public cap is used up for today; the page shows "Please call 14461" · `CONFLICT`: too many simultaneous writes (5 tries); safe to send again.
-- **Public rate limit:** API-key callers share **30 accepted reports per IST day** (every report can start a case, a Step Functions execution). Validation runs first, so a rejected report takes no slot. Signed-in desk users are not capped (the operator enters phoned-in reports).
+- **Public rate limit:** API-key callers share **30 accepted reports per IST day** (one shared cap, since an API-key call carries no caller identity: one abuser can use up the day; accepted for now) (every report can start a case, a Step Functions execution). Validation runs first, so a rejected report takes no slot. Signed-in desk users are not capped (the operator enters phoned-in reports).
 - **Auth:** API key (public) + `desk` group.
 
 ### getStatus (coming): `/s/[token]`
