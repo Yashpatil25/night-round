@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { generateNight } from '../../../core/src/generate';
+import { FIXED_NIGHTS } from '../simulate/contract';
+import { ACCEPT_AFTER_MIN, badStart, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, replayReport, silentAt, TICK_MS } from './handler';
+import { plan } from '../lifecycle/handler';
+import { archivedTempC, clockMs, NIGHT_MIN, nightStartOf, running, timeFor, timeScaleFor, type ReplayRun } from './run';
+
+const startedAt = '2026-12-18T15:00:00.000Z';
+const run: ReplayRun = { night: 'replay-2026-01-06-s7-3', date: '2026-01-06', seed: 7, timeScale: 1 / 60, reports: 40, vans: ['van-A', 'van-B', 'van-C'],
+  startedAt, nightStart: nightStartOf('2026-01-06'), endsAt: '2026-12-18T15:06:00.000Z' };
+const real = (s: number) => Date.parse(startedAt) + s * 1000;
+const ist = (ms: number) => new Date(ms + 5.5 * 3600e3).toISOString().slice(11, 16);
+
+test('replay clock: 22:00 at the start, one replay hour per real minute at 1/60, frozen once stopped', () => {
+  assert.equal(nightStartOf('2026-01-06'), '2026-01-06T16:30:00.000Z');
+  assert.equal(ist(clockMs(run, real(0))), '22:00');
+  assert.equal(ist(clockMs(run, real(60))), '23:00');
+  assert.equal(ist(clockMs(run, real(360))), '04:00', 'endsAt is the end of the night');
+  const stopped = { ...run, stoppedAt: new Date(real(90)).toISOString() };
+  assert.equal(ist(clockMs(stopped, real(300))), '23:30');
+  assert.equal(timeFor(run, run.night, real(60)), '2026-01-06T17:30:00.000Z');
+  assert.equal(timeFor(run, '2026-12-18', real(60)), new Date(real(60)).toISOString(), 'other nights keep the wall clock');
+  assert.equal(timeFor(undefined, run.night, real(60)), new Date(real(60)).toISOString());
+});
+
+test('running: not stopped and not past endsAt', () => {
+  assert.equal(running(run, real(10)), true);
+  assert.equal(running(run, real(361)), false);
+  assert.equal(running({ ...run, stoppedAt: startedAt }, real(10)), false);
+  assert.equal(running(undefined), false);
+});
+
+test('timeScaleFor: the run\'s scale on its night only', () => {
+  assert.equal(timeScaleFor({ ...run, timeScale: 1 / 120 }, { night: run.night, synthetic: true }), 1 / 120);
+  assert.equal(timeScaleFor(run, { night: 'replay-2026-01-06-s7-2', synthetic: true }), 1 / 60);
+  assert.equal(timeScaleFor(run, { night: '2026-12-18', synthetic: false }), 1);
+});
+
+test('archived temperature: the replay night\'s hourly reading at the replay clock', () => {
+  assert.equal(archivedTempC('2026-01-06', '2026-01-06T17:40:00Z'), 10.3, '23:10 IST reads the 23:00 hour');
+  assert.equal(archivedTempC('2026-01-06', '2026-01-06T19:00:00Z'), 10, '00:30 IST, next calendar day');
+  assert.equal(archivedTempC('2026-01-05', '2026-01-05T17:40:00Z'), null, 'no archive for that night');
+  for (const d of FIXED_NIGHTS) for (let h = 0; h < 6; h++) {
+    assert.equal(typeof archivedTempC(d, new Date(Date.parse(nightStartOf(d)) + h * 3600e3).toISOString()), 'number', `${d} +${h}h`);
+  }
+});
+
+test('badStart: fixed nights, seeds 1-20, timeScale 1/120-1', () => {
+  assert.equal(badStart('2026-01-06', 7, 1 / 60), null);
+  assert.equal(badStart('2026-01-08', 20, 1), null);
+  for (const [d, s, t] of [['2026-01-05', 7, 1 / 60], ['2026-01-06', 0, 1 / 60], ['2026-01-06', 21, 1 / 60], ['2026-01-06', 1.5, 1 / 60],
+    ['2026-01-06', 7, 1 / 200], ['2026-01-06', 7, 2], ['2026-01-06', 7, Number.NaN], [undefined, 7, 1 / 60]] as const) {
+    assert.equal(badStart(d, s, t), 'BAD_NIGHT', JSON.stringify([d, s, t]));
+  }
+});
+
+test('every generated report and script event falls inside the replayed night, so the feeder sends them all', () => {
+  for (const date of FIXED_NIGHTS) {
+    const g = generateNight(7, { date });
+    const start = Date.parse(nightStartOf(date)), end = start + NIGHT_MIN * 60e3;
+    for (const x of [...g.reports, ...g.script]) assert.ok(Date.parse(x.t) >= start && Date.parse(x.t) < end, `${date} ${x.t}`);
+  }
+});
+
+test('replayReport: ids unique per run, the run\'s night, synthetic, a fresh status token', () => {
+  const g = generateNight(7, { date: '2026-01-06' });
+  const a = replayReport(g.reports[0]!, run.night), b = replayReport(g.reports[0]!, 'replay-2026-01-06-s7-4');
+  assert.equal(a.night, run.night);
+  assert.ok(a.id.startsWith(`${run.night}:`) && a.id !== b.id);
+  assert.equal(a.synthetic, true);
+  assert.match(a.statusToken, /^[A-Za-z0-9_-]{22}$/);
+  assert.notEqual(a.statusToken, b.statusToken);
+  assert.deepEqual([a.t, a.category, a.count, a.flags], [g.reports[0]!.t, g.reports[0]!.category, g.reports[0]!.count, g.reports[0]!.flags]);
+});
+
+test('script: Van B is silent from 23:25 until it is available again at 00:10', () => {
+  const script = generateNight(7, { date: '2026-01-06' }).script;
+  const at = (hhmm: string, next = false) => Date.parse(`2026-01-0${next ? 7 : 6}T${hhmm}:00+05:30`);
+  assert.equal(silentAt(script, 'van-B', at('23:24')), false);
+  assert.equal(silentAt(script, 'van-B', at('23:25')), true);
+  assert.equal(silentAt(script, 'van-B', at('00:09', true)), true);
+  assert.equal(silentAt(script, 'van-B', at('00:10', true)), false);
+  assert.equal(silentAt(script, 'van-A', at('23:30')), false);
+});
+
+test('crewMoves: accept after a minute, inside after the drive; a silent van accepts nothing but finishes its job', () => {
+  const now = Date.parse('2026-01-06T18:00:00Z');
+  const ago = (min: number) => new Date(now - min * 60e3).toISOString();
+  const spots = new Map([
+    ['s1', { id: 's1', status: 'offered', vanId: 'van-A', offeredAt: ago(ACCEPT_AFTER_MIN) }],
+    ['s2', { id: 's2', status: 'offered', vanId: 'van-B', offeredAt: ago(5) }],
+    ['s3', { id: 's3', status: 'assigned', vanId: 'van-C', acceptedAt: ago(INSIDE_AFTER_MIN) }],
+    ['s4', { id: 's4', status: 'offered', vanId: 'van-D', offeredAt: ago(0.5) }],
+    ['s5', { id: 's5', status: 'assigned', vanId: 'van-E', acceptedAt: ago(INSIDE_AFTER_MIN - 1) }],
+  ]);
+  const vans = [
+    { id: 'van-A', status: 'offered', spotId: 's1' }, { id: 'van-B', status: 'offered', spotId: 's2' }, { id: 'van-C', status: 'toSpot', spotId: 's3' },
+    { id: 'van-D', status: 'offered', spotId: 's4' }, { id: 'van-E', status: 'toSpot', spotId: 's5' }, { id: 'van-F', status: 'idle' },
+  ];
+  assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-B'), [
+    { kind: 'accept', spotId: 's1', vanId: 'van-A' },
+    { kind: 'inside', spotId: 's3', vanId: 'van-C' },
+  ]);
+  assert.deepEqual(crewMoves(vans, spots, now, () => false).map((m) => m.vanId), ['van-A', 'van-B', 'van-C']);
+  assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-C').map((m) => m.vanId), ['van-A', 'van-B', 'van-C'], 'silent van-C still reports inside');
+});
+
+test('crewMoves: a blocked van the script did not silence is recovered (stand-in "I\'m available"); a silenced one is not', () => {
+  const vans = [{ id: 'van-A', status: 'blocked' }, { id: 'van-B', status: 'blocked' }, { id: 'van-C', status: 'idle' }];
+  assert.deepEqual(crewMoves(vans, new Map(), 0, (id) => id === 'van-B'), [{ kind: 'recover', vanId: 'van-A' }]);
+  assert.deepEqual(crewMoves(vans, new Map(), 0, () => true), []);
+});
+
+test('feeder tick: a crew sees an offer and accepts it before amber, at the fastest replay scale', () => {
+  const amberS = plan(0, 1 / 120).offer; // 2 s at 1/120 (Step Functions rounds to whole seconds)
+  // Worst case: the offer lands just after a scan, so the accept goes out ACCEPT_AFTER_MIN + one tick later (+ the tick's own work).
+  assert.ok((ACCEPT_AFTER_MIN * 60 / 120) + TICK_MS / 1000 <= amberS / 2, `accept by ${ACCEPT_AFTER_MIN * 0.5 + TICK_MS / 1000} s vs amber at ${amberS} s`);
+});
+
+test('startReplay / stopReplay: demo (judge) accounts are refused before anything is read or written', async () => {
+  const args = { date: '2026-01-06', seed: 7, timeScale: 1 / 120 };
+  for (const identity of [{ sub: 'j', groups: ['desk', 'demo'] }, { sub: 'j', claims: { 'cognito:groups': ['desk', 'demo'] } }]) {
+    assert.deepEqual(await handler({ fieldName: 'startReplay', arguments: args, identity }), { ok: false, code: DEMO_NOT_ALLOWED });
+    assert.deepEqual(await handler({ fieldName: 'stopReplay', arguments: {}, identity }), { ok: false, code: DEMO_NOT_ALLOWED });
+  }
+});
+
+test('feedStep: the run ends by itself at endsAt (04:00 replay time) whether or not stopReplay is called', () => {
+  assert.equal(feedStep(run, run.night, real(10)), 'go');
+  assert.equal(feedStep(run, run.night, real(359)), 'go');
+  assert.equal(feedStep(run, run.night, real(360)), 'end', 'endsAt: stop the cases and exit');
+  assert.equal(feedStep(run, run.night, real(3600)), 'end', 'a late retry of the feeder also just ends');
+  assert.equal(feedStep({ ...run, stoppedAt: new Date(real(30)).toISOString() }, run.night, real(31)), 'exit', 'stopReplay already stopped the cases');
+  assert.equal(feedStep(run, 'replay-2026-01-06-s7-2', real(10)), 'exit', 'a newer run replaced this one');
+  assert.equal(feedStep(undefined, run.night, real(10)), 'exit');
+});

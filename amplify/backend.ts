@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { defineBackend } from '@aws-amplify/backend';
 import { Aspects, CfnResource, RemovalPolicy, Stack, TagManager, Tags, type IAspect } from 'aws-cdk-lib';
 import { AttributeType, BillingMode, Table } from 'aws-cdk-lib/aws-dynamodb';
-import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
+import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { CfnFunction, EventSourceMapping, FilterCriteria, FilterRule, StartingPosition } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
 import { DefinitionBody, StateMachine, StateMachineType } from 'aws-cdk-lib/aws-stepfunctions';
@@ -16,10 +16,11 @@ import { data } from './data/resource';
 import { caseLifecycleChain } from './functions/lifecycle/machine';
 import { lifecycle } from './functions/lifecycle/resource';
 import { mutations } from './functions/mutations/resource';
+import { replay } from './functions/replay/resource';
 import { FIXED_NIGHTS } from './functions/simulate/contract';
 import { simulate } from './functions/simulate/resource';
 
-const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, caseStart, dispatch });
+const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, caseStart, dispatch, replay });
 
 // R1: every resource in every nested stack carries project=winter-hacks.
 Tags.of(backend.stack).add('project', 'winter-hacks');
@@ -131,8 +132,32 @@ for (const [model, status] of [['Spot', 'open'], ['Van', 'idle']] as const) {
   }));
 }
 
-// caseStep / dispatchSpot / deskNotice / reportChange accept only these roles (checked in the mutations Lambda, on top of the schema rule).
-backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn, backend.mutations.resources.lambda].map((fn) => fn.role!.roleName).join(','));
+// caseStep / dispatchSpot / deskNotice / reportChange accept only these roles (the replay Lambda calls reportChange through ingest) (checked in the mutations Lambda, on top of the schema rule).
+// Live replay: the run item lives in SimCache. The replay Lambda resolves startReplay/stopReplay/getReplay and, invoked
+// asynchronously by itself, feeds the night's reports (through the mutations code: ingest) and plays the crews.
+const replayFn = backend.replay.resources.lambda;
+for (const model of ['Spot', 'Van', 'Shelter', 'Event', 'Report']) {
+  tables[model].grantReadWriteData(replayFn);
+  backend.replay.addEnvironment(`${model.toUpperCase()}_TABLE`, tables[model].tableName);
+}
+simCache.grantReadWriteData(replayFn);
+backend.replay.addEnvironment('COUNTER_TABLE', simCache.tableName);
+backend.replay.addEnvironment('CASE_LIFECYCLE_ARN', caseLifecycle.stateMachineArn);
+replayFn.addToRolePolicy(new PolicyStatement({ actions: ['states:ListExecutions'], resources: [caseLifecycle.stateMachineArn] }));
+replayFn.addToRolePolicy(new PolicyStatement({ actions: ['states:StopExecution'],
+  resources: [`arn:aws:states:${sfStack.region}:${sfStack.account}:execution:${caseLifecycle.stateMachineName}:*`] }));
+replayFn.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:Query'], resources: [`${tables.Report.tableArn}/index/*`] }));
+// Self-invoke (the feeder hands over before its 15-min limit). A separate policy, not the role's default one: the
+// function waits for its default policy, so naming its own ARN there would be a dependency cycle.
+new Policy(sfStack, 'ReplaySelfInvoke', { roles: [replayFn.role!], statements: [new PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [replayFn.functionArn] })] });
+// The run decides the replay clock and time scale: the mutations, dispatcher and case-start Lambdas read it.
+for (const fn of [backend.dispatch, backend.caseStart]) {
+  simCache.grantReadData(fn.resources.lambda);
+  fn.addEnvironment('COUNTER_TABLE', simCache.tableName);
+}
+
+// caseStep / dispatchSpot / deskNotice / reportChange accept only these roles (the replay Lambda calls reportChange through ingest)
+backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn, backend.mutations.resources.lambda, replayFn].map((fn) => fn.role!.roleName).join(','));
 
 // A new report (submitReport): re-dispatch, so a person merged into an existing spot gets a bed hold too.
 tables.Report.grantStreamRead(dispatchFn).applyBefore(new EventSourceMapping(sfStack, 'DispatchOnReport', {

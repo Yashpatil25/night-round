@@ -1,0 +1,243 @@
+import { randomBytes } from 'node:crypto';
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
+import { ListExecutionsCommand, SFNClient, StopExecutionCommand } from '@aws-sdk/client-sfn';
+import { generateNight, type ScriptEvent } from '../../../core/src/generate';
+import type { Report } from '../../../shared/types';
+import { isDemo } from '../demo';
+import { appsync, CHANGE } from '../lifecycle/handler';
+import { ingest } from '../mutations/handler';
+import { FIXED_NIGHTS } from '../simulate/contract';
+import { clockMs, NIGHT_MIN, nightStartOf, RUN_KEY, running, type ReplayRun } from './run';
+
+const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
+const lambda = new LambdaClient({});
+const sfn = new SFNClient({});
+const T = { run: process.env.COUNTER_TABLE!, spot: process.env.SPOT_TABLE!, van: process.env.VAN_TABLE!, shelter: process.env.SHELTER_TABLE! };
+type Item = Record<string, unknown>;
+export type RunResult = Partial<ReplayRun> & { ok: boolean; code: string; stoppedAt?: string };
+
+/** startReplay / stopReplay from a demo (judge) account: refused (a replay resets every shelter's counts, and a judge must not end the team's run). Judges use /replay. */
+export const DEMO_NOT_ALLOWED = 'DEMO_NOT_ALLOWED';
+// Real time between feeder ticks, as a loop in the running feeder (no extra invocations or transitions). At 1/120 the
+// ladder's amber comes 2 s after an offer (reassignment 1 s later), so the crews must look at least every 0.5 s.
+export const TICK_MS = 500;
+export const ACCEPT_AFTER_MIN = 1; // replay minutes before a crew accepts an offer
+// shortcut: a fixed drive + handover time, no route; the crew records `inside` without a pickup count until recordPickup lands.
+export const INSIDE_AFTER_MIN = 15;
+const MIN_SCALE = 1 / 120, MAX_SCALE = 1;
+
+/** Input check for startReplay; the error code, or null. */
+export function badStart(date: unknown, seed: unknown, timeScale: unknown): string | null {
+  if (typeof date !== 'string' || !FIXED_NIGHTS.includes(date)) return 'BAD_NIGHT';
+  if (!Number.isInteger(seed) || (seed as number) < 1 || (seed as number) > 20) return 'BAD_NIGHT';
+  if (typeof timeScale !== 'number' || !(timeScale >= MIN_SCALE && timeScale <= MAX_SCALE)) return 'BAD_NIGHT';
+  return null;
+}
+
+/** A generated report as the replay night's report: unique ids per run, a status token, always synthetic. */
+export function replayReport(r: Report, night: string): Report {
+  return { ...r, id: `${night}:${r.id.split(':').pop()}`, night, statusToken: randomBytes(16).toString('base64url'), synthetic: true };
+}
+
+/** Is the van silent (the script's vanSilent … vanAvailable) at replay time `ms`? */
+export function silentAt(script: readonly ScriptEvent[], vanId: string, ms: number): boolean {
+  let silent = false;
+  for (const e of [...script].sort((a, b) => a.t.localeCompare(b.t))) {
+    if (e.vanId !== vanId || Date.parse(e.t) > ms) continue;
+    silent = e.kind === 'vanSilent';
+  }
+  return silent;
+}
+
+export type CrewMove = { kind: 'accept' | 'inside'; spotId: string; vanId: string } | { kind: 'recover'; vanId: string };
+/**
+ * The crews of a Live replay: accept an offer after ACCEPT_AFTER_MIN, report `inside` INSIDE_AFTER_MIN after
+ * accepting. A silent van accepts no new offer (as in /core) but finishes the job it has, so the real escalation
+ * ladder (amber, reassign, blocked) plays out on its next offer. 'recover': a van blocked while the script did NOT
+ * silence it (a false escalation) gets "I'm available" from its stand-in crew; the feeder logs each one.
+ */
+export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, silent: (vanId: string) => boolean): CrewMove[] {
+  const out: CrewMove[] = [];
+  for (const v of vans) {
+    const vanId = v.id as string;
+    if (v.status === 'blocked') { if (!silent(vanId)) out.push({ kind: 'recover', vanId }); continue; }
+    const spot = typeof v.spotId === 'string' ? spots.get(v.spotId) : undefined;
+    if (!spot) continue;
+    const since = (iso: unknown) => (typeof iso === 'string' ? (ms - Date.parse(iso)) / 60e3 : -Infinity);
+    if (v.status === 'offered' && spot.status === 'offered' && spot.vanId === vanId && !silent(vanId) && since(spot.offeredAt) >= ACCEPT_AFTER_MIN) {
+      out.push({ kind: 'accept', spotId: spot.id as string, vanId });
+    } else if (v.status === 'toSpot' && spot.status === 'assigned' && spot.vanId === vanId && since(spot.acceptedAt) >= INSIDE_AFTER_MIN) {
+      out.push({ kind: 'inside', spotId: spot.id as string, vanId });
+    }
+  }
+  return out;
+}
+
+/**
+ * What the feeder does on this tick. 'exit': the run was replaced or stopReplay ended it (stopReplay stops the cases).
+ * 'end': the hard stop, independent of stopReplay: at endsAt (04:00 on the replay clock) the run is over and the
+ * feeder stops its cases. So a run always ends within 6 h × timeScale, and the self-invoke chain with it.
+ */
+export function feedStep(run: ReplayRun | undefined, night: string, realMs: number): 'exit' | 'end' | 'go' {
+  if (!run || run.night !== night || run.stoppedAt) return 'exit';
+  const end = Date.parse(run.nightStart) + NIGHT_MIN * 60e3;
+  return !running(run, realMs) || clockMs(run, realMs) >= end ? 'end' : 'go';
+}
+
+const executionPrefix = (night: string) => night.replace(/[^A-Za-z0-9_-]/g, '_'); // case-start's execution names start with the spot id
+
+const getRun = async () => (await db.send(new GetCommand({ TableName: T.run, Key: { key: RUN_KEY }, ConsistentRead: true }))).Item as ReplayRun | undefined;
+async function scan(table: string, filter?: { expr: string; values: Item }): Promise<Item[]> {
+  const out: Item[] = [];
+  let ExclusiveStartKey: Item | undefined;
+  do {
+    const r = await db.send(new ScanCommand({ TableName: table, ConsistentRead: true, ExclusiveStartKey,
+      ...(filter ? { FilterExpression: filter.expr, ExpressionAttributeValues: filter.values } : {}) }));
+    out.push(...(r.Items ?? []));
+    ExclusiveStartKey = r.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return out;
+}
+
+/** Stop the run's open case executions (its spots' lifecycles). */
+async function stopExecutions(night: string): Promise<number> {
+  let stopped = 0, nextToken: string | undefined;
+  do {
+    const r = await sfn.send(new ListExecutionsCommand({ stateMachineArn: process.env.CASE_LIFECYCLE_ARN, statusFilter: 'RUNNING', nextToken }));
+    for (const e of r.executions ?? []) {
+      if (!e.name?.startsWith(executionPrefix(night))) continue;
+      await sfn.send(new StopExecutionCommand({ executionArn: e.executionArn, cause: `Live replay ${night} ended` })).catch(() => {});
+      stopped++;
+    }
+    nextToken = r.nextToken;
+  } while (nextToken);
+  return stopped;
+}
+
+export async function startReplay(a: { date?: unknown; seed?: unknown; timeScale?: unknown }): Promise<RunResult> {
+  const timeScale = a.timeScale ?? 1 / 60;
+  const bad = badStart(a.date, a.seed, timeScale);
+  if (bad) return { ok: false, code: bad };
+  const date = a.date as string, seed = a.seed as number;
+  const n = (await db.send(new UpdateCommand({ TableName: T.run, Key: { key: 'replay#count' }, UpdateExpression: 'ADD n :one',
+    ExpressionAttributeValues: { ':one': 1 }, ReturnValues: 'UPDATED_NEW' }))).Attributes!.n as number;
+  const night = `replay-${date}-s${seed}-${n}`;
+  const gen = generateNight(seed, { date });
+  const now = Date.now();
+  const run: ReplayRun = { night, date, seed, timeScale: timeScale as number, reports: gen.reports.length, vans: gen.vans.map((v) => v.id),
+    startedAt: new Date(now).toISOString(), nightStart: nightStartOf(date), endsAt: new Date(now + NIGHT_MIN * 60e3 * (timeScale as number)).toISOString(), sent: 0, scriptSent: 0 };
+  try { // one replay at a time
+    await db.send(new PutCommand({ TableName: T.run, Item: { key: RUN_KEY, ...run },
+      ConditionExpression: 'attribute_not_exists(#k) OR attribute_exists(stoppedAt) OR endsAt < :now',
+      ExpressionAttributeNames: { '#k': 'key' }, ExpressionAttributeValues: { ':now': run.startedAt } }));
+  } catch (e) {
+    if ((e as Error).name === 'ConditionalCheckFailedException') return { ok: false, code: 'ALREADY_RUNNING' };
+    throw e;
+  }
+  // The night starts clean: the replay's vans idle at their start points, every shelter's held and checked-in at 0.
+  // DEMO DATA ONLY: this reset zeroes held/checkedIn on EVERY shelter row. It is for Live replays on demo data and must
+  // never run against production shelter data with real cases (it would wipe their bed holds and check-ins). Team desk
+  // accounts only (demo accounts get DEMO_NOT_ALLOWED in the handler).
+  // shortcut: shelter counts are shared by every night; per-night counts would remove the reset.
+  const t = run.startedAt;
+  for (const v of gen.vans) {
+    const old = (await db.send(new GetCommand({ TableName: T.van, Key: { id: v.id } }))).Item;
+    await db.send(new PutCommand({ TableName: T.van, Item: { ...v, version: ((old?.version as number) ?? 0) + 1, createdAt: old?.createdAt ?? t, updatedAt: t, __typename: 'Van' } }));
+  }
+  for (const s of await scan(T.shelter)) {
+    await db.send(new UpdateCommand({ TableName: T.shelter, Key: { id: s.id }, UpdateExpression: 'SET held = :z, checkedIn = :z, version = version + :one, updatedAt = :t',
+      ExpressionAttributeValues: { ':z': 0, ':one': 1, ':t': t } }));
+  }
+  await lambda.send(new InvokeCommand({ FunctionName: process.env.AWS_LAMBDA_FUNCTION_NAME, InvocationType: 'Event', Payload: JSON.stringify({ feed: night }) }));
+  return { ok: true, code: 'OK', ...run };
+}
+
+export async function stopReplay(): Promise<RunResult> {
+  const run = await getRun();
+  if (!running(run)) return { ok: false, code: 'NOT_RUNNING' };
+  const stoppedAt = new Date().toISOString();
+  await db.send(new UpdateCommand({ TableName: T.run, Key: { key: RUN_KEY }, UpdateExpression: 'SET stoppedAt = :t',
+    ConditionExpression: 'night = :n', ExpressionAttributeValues: { ':t': stoppedAt, ':n': run.night } }));
+  await stopExecutions(run.night);
+  return { ok: true, code: 'OK', ...run, stoppedAt };
+}
+
+export async function getReplay(): Promise<RunResult | null> {
+  const run = await getRun();
+  return running(run) ? { ok: true, code: 'OK', ...run } : null;
+}
+
+const ACCEPT = `mutation A($spotId: ID!, $vanId: ID!) { acceptOffer(spotId: $spotId, vanId: $vanId) { ${CHANGE} } }`;
+const INSIDE = `mutation O($spotId: ID!) { recordOutcome(spotId: $spotId, outcome: inside) { ${CHANGE} } }`;
+const VAN_AVAILABLE = `mutation V($vanId: ID!) { vanAvailable(vanId: $vanId) { ${CHANGE} } }`;
+const DESK_NOTICE = `mutation N($night: String!, $text: String!) { deskNotice(night: $night, text: $text) { ${CHANGE} } }`;
+
+/** The feeder: until the night ends or the run stops, send due reports, play the script and the crews. */
+export async function feed(night: string): Promise<void> {
+  const began = Date.now();
+  let run = await getRun();
+  if (!run || run.night !== night) return;
+  const gen = generateNight(run.seed, { date: run.date }); // seeded: the same night every time, so nothing to store
+  const reports = [...gen.reports].sort((a, b) => a.t.localeCompare(b.t));
+  const script = [...gen.script].sort((a, b) => a.t.localeCompare(b.t));
+  const gql = await appsync();
+  let sent = run.sent ?? 0, scriptSent = run.scriptSent ?? 0;
+
+  while (true) {
+    const tickStart = Date.now();
+    run = await getRun();
+    const step = feedStep(run, night, Date.now());
+    if (step === 'exit') return;
+    if (step === 'end') { await stopExecutions(night); return; }
+    const ms = clockMs(run!, Date.now());
+
+    const from = [sent, scriptSent];
+    for (; sent < reports.length && Date.parse(reports[sent]!.t) <= ms; sent++) {
+      const r = replayReport(reports[sent]!, night);
+      if (!(await ingest(r, r.t))) console.warn('replay report not merged after retries', r.id);
+    }
+    for (; scriptSent < script.length && Date.parse(script[scriptSent]!.t) <= ms; scriptSent++) {
+      const e = script[scriptSent]!;
+      if (e.kind === 'vanAvailable') await gql.graphql({ query: VAN_AVAILABLE, variables: { vanId: e.vanId } }).catch((x) => console.warn('vanAvailable', JSON.stringify(x).slice(0, 300)));
+    }
+    if (sent !== from[0] || scriptSent !== from[1]) {
+      await db.send(new UpdateCommand({ TableName: T.run, Key: { key: RUN_KEY }, UpdateExpression: 'SET sent = :s, scriptSent = :c',
+        ConditionExpression: 'night = :n', ExpressionAttributeValues: { ':s': sent, ':c': scriptSent, ':n': night } }));
+    }
+
+    const [vans, spots] = await Promise.all([
+      scan(T.van).then((vs) => vs.filter((v) => run!.vans.includes(v.id as string))),
+      scan(T.spot, { expr: 'night = :n', values: { ':n': night } }),
+    ]);
+    await Promise.all(crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms)).map(async (m) => {
+      const fail = (x: unknown) => console.warn(m.kind, m.vanId, JSON.stringify(x).slice(0, 300));
+      if (m.kind === 'recover') { // visible on the desk and in the logs: a working van was escalated (should not happen)
+        console.warn('stand-in recovery', m.vanId);
+        await gql.graphql({ query: DESK_NOTICE, variables: { night, text: `Stand-in recovery: ${m.vanId} was blocked though the script didn't silence it; its stand-in crew tapped "I'm available".` } }).catch(fail);
+        await gql.graphql({ query: VAN_AVAILABLE, variables: { vanId: m.vanId } }).catch(fail);
+      } else {
+        await gql.graphql(m.kind === 'accept' ? { query: ACCEPT, variables: { spotId: m.spotId, vanId: m.vanId } } : { query: INSIDE, variables: { spotId: m.spotId } }).catch(fail);
+      }
+    }));
+
+    if (Date.now() - began > 840e3) { // close to the 15-min limit: hand over to a fresh invocation
+      await lambda.send(new InvokeCommand({ FunctionName: process.env.AWS_LAMBDA_FUNCTION_NAME, InvocationType: 'Event', Payload: JSON.stringify({ feed: night }) }));
+      return;
+    }
+    await new Promise((r) => setTimeout(r, Math.max(0, TICK_MS - (Date.now() - tickStart))));
+  }
+}
+
+type Event = { feed?: string; fieldName?: string; arguments?: Record<string, unknown>; identity?: unknown };
+export const handler = async (e: Event): Promise<RunResult | null | void> => {
+  if (e.feed) return feed(e.feed);
+  switch (e.fieldName) {
+    case 'startReplay': // team (non-demo) desk accounts only: it resets shelter counts (see startReplay)
+      return isDemo(e.identity) ? { ok: false, code: DEMO_NOT_ALLOWED } : startReplay(e.arguments ?? {});
+    case 'stopReplay': return isDemo(e.identity) ? { ok: false, code: DEMO_NOT_ALLOWED } : stopReplay(); // team desk accounts only
+    case 'getReplay': return getReplay();
+    default: throw new Error(`Unknown field ${e.fieldName}`);
+  }
+};
