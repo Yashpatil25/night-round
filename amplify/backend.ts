@@ -24,7 +24,7 @@ Tags.of(backend.stack).add('project', 'winter-hacks');
 // The mutations Lambda writes the model tables directly (conditional transactions).
 const tables = backend.data.resources.tables;
 const tableNames: Record<string, string> = {};
-for (const model of ['Spot', 'Van', 'Shelter', 'Event']) {
+for (const model of ['Spot', 'Van', 'Shelter', 'Event', 'Report']) {
   tables[model].grantReadWriteData(backend.mutations.resources.lambda);
   backend.mutations.addEnvironment(`${model.toUpperCase()}_TABLE`, tables[model].tableName);
   tableNames[model] = tables[model].tableName;
@@ -43,6 +43,9 @@ tables.Shelter.grantReadData(simLambda);
 backend.simulate.addEnvironment('SIMCACHE_TABLE', simCache.tableName);
 backend.simulate.addEnvironment('SHELTER_TABLE', tables.Shelter.tableName);
 tableNames.SimCache = simCache.tableName;
+// submitReport's public daily cap: one counter item per IST day in the same table (key cap#report#<day>), TTL-removed.
+simCache.grantReadWriteData(backend.mutations.resources.lambda);
+backend.mutations.addEnvironment('COUNTER_TABLE', simCache.tableName);
 
 // Fill the cache on every deploy: the public replay only reads precomputed results (§6.4), and the
 // cache key changes with the engine version and the shelter data. Async invoke, so a slow precompute
@@ -117,6 +120,12 @@ for (const [model, status] of [['Spot', 'open'], ['Van', 'idle']] as const) {
 
 // caseStep / dispatchSpot / deskNotice accept only these two roles (checked in the mutations Lambda, on top of the schema rule).
 backend.mutations.addEnvironment('BACKEND_ROLES', [lifecycleFn, dispatchFn].map((fn) => fn.role!.roleName).join(','));
+
+// A new report (submitReport): re-dispatch, so a person merged into an existing spot gets a bed hold too.
+tables.Report.grantStreamRead(dispatchFn).applyBefore(new EventSourceMapping(sfStack, 'DispatchOnReport', {
+  target: dispatchFn, eventSourceArn: tables.Report.tableStreamArn!, startingPosition: StartingPosition.LATEST,
+  batchSize: 10, retryAttempts: 2, filters: [FilterCriteria.filter({ eventName: FilterRule.isEqual('INSERT') })],
+}));
 
 // Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
 backend.addOutput({ custom: { tables: tableNames, caseLifecycleArn: caseLifecycle.stateMachineArn } });

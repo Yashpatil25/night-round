@@ -98,6 +98,7 @@ export const schema = a.schema({
 
   Report: a
     .model({
+      night: a.string().required(), // the spot's night, e.g. "2026-12-18" (shared/types.ts)
       t: a.datetime().required(),
       lat: a.float().required(),
       lng: a.float().required(),
@@ -157,6 +158,7 @@ export const schema = a.schema({
     van: a.ref('VanRow'),
     shelters: a.ref('ShelterRow').required().array(),
     event: a.ref('EventRow'),
+    statusToken: a.string(), // submitReport only: the reporter's link to their status line
   }),
 
   acceptOffer: a
@@ -270,9 +272,28 @@ export const schema = a.schema({
     .handler(a.handler.function(simulate))
     .authorization((allow) => [allow.publicApiKey(), allow.groups(['desk', 'van'])]),
 
+  // A report from /report (public API key, capped per IST day) or the desk (phone calls). Returns a Change with the
+  // reporter's statusToken; onChange pushes the new or merged spot to /desk.
+  submitReport: a
+    .mutation()
+    .arguments({ lat: a.float().required(), lng: a.float().required(), place: a.string().required(), category: a.ref('Category').required(),
+      count: a.integer().required(), flags: a.ref('ReportFlags').required(), note: a.string() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.publicApiKey(), allow.groups(['desk'])]),
+
+  // /s/[token]: the reporter's status line, nothing else (no place, people, van or shelter). Null for an unknown token.
+  ReporterStatus: a.customType({ statusLine: a.string().required(), done: a.boolean().required(), updatedAt: a.datetime().required() }),
+  getStatus: a
+    .query()
+    .arguments({ token: a.string().required() })
+    .returns(a.ref('ReporterStatus'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.publicApiKey(), allow.groups(['desk'])]),
+
   onChange: a
     .subscription()
-    .for([a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
+    .for([a.ref('submitReport'), a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
     .handler(a.handler.custom({ entry: './onChange.js' }))
     .authorization((allow) => [allow.groups(['desk', 'van'])]),
 }).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate'])]);
