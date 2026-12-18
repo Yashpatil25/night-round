@@ -2,19 +2,20 @@ import { defineBackend } from '@aws-amplify/backend';
 import { Aspects, CfnResource, RemovalPolicy, Stack, TagManager, Tags, type IAspect } from 'aws-cdk-lib';
 import { AttributeType, BillingMode, Table } from 'aws-cdk-lib/aws-dynamodb';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
-import { CfnFunction } from 'aws-cdk-lib/aws-lambda';
+import { CfnFunction, EventSourceMapping, FilterCriteria, FilterRule, StartingPosition } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
 import { DefinitionBody, StateMachine, StateMachineType } from 'aws-cdk-lib/aws-stepfunctions';
 import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
 import type { IConstruct } from 'constructs';
 import { auth } from './auth/resource';
+import { caseStart } from './functions/case-start/resource';
 import { data } from './data/resource';
 import { caseLifecycleChain } from './functions/lifecycle/machine';
 import { lifecycle } from './functions/lifecycle/resource';
 import { mutations } from './functions/mutations/resource';
 import { simulate } from './functions/simulate/resource';
 
-const backend = defineBackend({ auth, data, mutations, simulate, lifecycle });
+const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, caseStart });
 
 // R1: every resource in every nested stack carries project=winter-hacks.
 Tags.of(backend.stack).add('project', 'winter-hacks');
@@ -74,6 +75,22 @@ const caseLifecycle = new StateMachine(sfStack, 'CaseLifecycle', {
   definitionBody: DefinitionBody.fromChainable(caseLifecycleChain(sfStack, lifecycleFn)),
 });
 caseLifecycle.grantTaskResponse(backend.mutations.resources.lambda);
+
+// Start: every Spot inserted as `open` starts its case's execution (case-start reads the Spot stream, which Amplify already
+// enables). The filter runs in the Lambda service, so other Spot writes never invoke the function.
+const caseStartFn = backend.caseStart.resources.lambda;
+caseLifecycle.grantStartExecution(caseStartFn);
+backend.caseStart.addEnvironment('CASE_LIFECYCLE_ARN', caseLifecycle.stateMachineArn);
+const streamRead = tables.Spot.grantStreamRead(caseStartFn);
+const spotStream = new EventSourceMapping(sfStack, 'CaseStartOnNewSpot', {
+  target: caseStartFn,
+  eventSourceArn: tables.Spot.tableStreamArn!,
+  startingPosition: StartingPosition.LATEST,
+  batchSize: 10,
+  retryAttempts: 2, // shortcut: after 2 retries a start is dropped (logged); the spot stays open on the desk. Add a DLQ if it ever happens.
+  filters: [FilterCriteria.filter({ eventName: FilterRule.isEqual('INSERT'), dynamodb: { NewImage: { status: { S: FilterRule.isEqual('open') } } } })],
+});
+streamRead.applyBefore(spotStream);
 
 // Table names in amplify_outputs.json, for the concurrency tests (names only, not secrets).
 backend.addOutput({ custom: { tables: tableNames, caseLifecycleArn: caseLifecycle.stateMachineArn } });
