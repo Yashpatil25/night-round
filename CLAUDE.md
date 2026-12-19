@@ -433,10 +433,9 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
 - Free tier: 4,000 transitions a month. One Live replay with ~30 spots uses roughly 300–500, so **run full Live replays sparingly** and use `simulateNight` (Lambda, cached) for everything else.
 
 ### 6.6 Travel-time adapter (interface in /core by A; Location implementation in /amplify by B)
-- Production: **Amazon Location `CalculateRouteMatrix` (HERE, Car)**. Already tested inside Delhi (Jama Masjid ↔ Kashmere Gate ↔ Chandni Chowk ↔ Lahori Gate, 2×2) on 16 Dec ✅.
-- **Cache** results by rounding points to ~100 m. Precompute shelter ↔ hotspot times once per day.
-- **Cap Location calls per re-plan;** fall back to straight-line distance on hitting a cap or an error.
-- `simulateNight` uses straight-line distance by default to keep it free. The **Live** desk uses Location. Show one real Location route in the video.
+- **Built: one route on /desk, for display only.** `getRoute(spotId)` → Amazon Location `CalculateRoute` (HERE, Car) draws van → spot → held shelter on the map, with distance and time (attribution "Routing © HERE" on the line, and in the footer). It's capped at 200 real routes a day (atomic counter, like the report cap) on top of a cache keyed on points rounded to ~100 m, with a straight-line sketch past the cap or on an error. Show this route in the video.
+- **The dispatcher stays on straight-line distance × 1.4** (`DETOUR_FACTOR`, /core `travel.ts`), in Live mode and in `simulateNight`: free, deterministic and the same in both. A route never changes a plan.
+- Not built: `CalculateRouteMatrix` for dispatch (tested inside Delhi, Jama Masjid ↔ Kashmere Gate ↔ Chandni Chowk ↔ Lahori Gate, 2×2, on 16 Dec ✅) and the daily shelter ↔ hotspot precompute.
 
 ### 6.7 Other AWS pieces (B)
 - **Polly:** Kajal neural, hi-IN. "Naya kaam: Jama Masjid gate 1. Ek mahila, akeli. Bed booked: Kashmere Gate." Audio is cached in S3 by text hash.
@@ -539,7 +538,7 @@ C (Vinayak) left on 19 Dec. His lane is split between A and B. The frontend spec
 | **P0** | `/desk` Live mode (map, queue with risk breakdown, amber/red, vans, estimated-bed bars, event log) | B |
 | **P1** | Metrics over 20 seeds + the comparison table for the video/README | A |
 | **P1** | `/van/[id]` + crew count + refusal → re-check + "I'm available" + operator phone-accept | B |
-| **P1** | Amazon Location matrix + cache in production | B |
+| **P1** | One Amazon Location route drawn on /desk for display (`getRoute`, HERE, 200 a day + cache); the dispatcher stays on straight-line distance × 1.4 | B |
 | **P1** | `docs/aws-proof/` screenshots of every service running on production + the "Where AWS fits" README section + the architecture diagram | B |
 | **P2** | Polly Hindi voice for new jobs (cached) | B |
 | **P2** | `/s/[token]` status line + `/report` with keyword fill | A (+B) |
@@ -616,7 +615,7 @@ Read CLAUDE.md fully (v2). I am <NAME>, role B (Cloud and backend). Follow R1–
 ---
 
 ## 16. Changelog
-- **v2.3.4 (19 Dec):** refusal re-check: a first blanket refusal is re-checked at 02:00, or 60 min later when refused after 02:00, never after the 04:00 shift end (the same RECHECK_MIN / END_MIN rule /core's simulator uses); a second refusal is final; `getStatus` is `done` only once no re-check is due (§4.5, §6.5, §9).
+- **v2.3.4 (19 Dec):** refusal re-check: a first blanket refusal is re-checked at 02:00, or 60 min later when refused after 02:00, never after the 04:00 shift end (the same RECHECK_MIN / END_MIN rule /core's simulator uses); a second refusal is final; `getStatus` is `done` only once no re-check is due (§4.5, §6.5, §9). One Amazon Location route is drawn on /desk for display (`getRoute`, HERE, 200 a day + cache, "Routing © HERE" on the line and in the footer); the dispatcher stays on straight-line distance × 1.4 (§6.6, P1).
 - **v2.3.3 (19 Dec):** two-person team: C (Vinayak) left, and his lane moved to A (`/app/replay`, `/app/report`, `/app/s/[token]`) and B (the shell, `/app/login`, `/app/desk`, `/app/van`); the frontend spec is `docs/handover-frontend-vinayak.md` (§7, §6.1); R7: the other person's approval is enough for every PR, `shared/` included (also §6.1, §8), and when the other person is away (declared, or unreachable > 2 h) the author may merge after the review chat passes the PR, with a comment, never in the last hour before code freeze (this replaces the older absence and declared-absence rules); R4, R5, R9, §8, §10–§14 updated for two people; the video is shared; §14 kickoff prompts give A and B their /app lanes.
 - **v2.3.2 (18 Dec):** merge rule tightened to 75 m + matching flags (§4.1, §9), wrong-merge target = the measured 3 in 780 groups (#23); `generateNight` returns `GeneratedNight` and `simulate()` is async and takes one (§6.3); Open-Meteo (CC BY 4.0) and OpenStreetMap (ODbL) credits (R9); wrong merges pinned at exactly 3 of 780 (8 missed) in core/test/generate.test.ts (§9); `crewCount` → `{ state, released, extraBooked, alerted }` and `splitGroup(state, spotId, groupIndex?)` (§6.3); `submitReport` returns a receipt only, the full Change goes through the IAM-only `reportChange`; `startReplay` / `stopReplay` / `getReplay` per shared/api.md, team desk accounts only (demo → `DEMO_NOT_ALLOWED`) (§6.4); demo accounts get `DEMO_SYNTHETIC_ONLY` on spot actions on non-synthetic spots (§6.4); `getStatus` returns `{ statusLine, done, updatedAt } | null` (§6.4); R7 declared absence: a teammate who says they're out is absent from that message (no 2-hour wait), the available non-author's approval is enough (`shared/` included), each such merge says so in a PR comment, and the absent teammate reviews those PRs when back; §8's merge-conflict owners line now says the same.
 - **v2.3.1 (17 Dec, 17:00):** `acceptOffer` checks status + vanId (matches the code); `risk(spot, reports, tempC, now)`; a single non-author approval is enough when only one teammate is available (R7); lockfile + integration-test note (§7 B).

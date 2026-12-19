@@ -3,6 +3,9 @@ import { randomBytes } from 'node:crypto';
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SendTaskSuccessCommand, SFNClient } from '@aws-sdk/client-sfn';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
+import { CalculateRouteCommand, LocationClient } from '@aws-sdk/client-location';
+import { distanceM } from '../../../core/src/geo';
+import { DETOUR_FACTOR, straightLineMinutes } from '../../../core/src/travel';
 import { crewCount } from '../../../core/src/holds';
 import { END_MIN, RECHECK_MIN } from '../../../core/src/simulate';
 import { addReport, FIRST_STATUS_LINE, splitGroup as coreSplitGroup, type MergeResult } from '../../../core/src/merge';
@@ -18,6 +21,7 @@ import { planHolds, planOutcome, type HoldGroup, type ShelterBeds } from './beds
 // Each mutation returns a Change (the rows it wrote), which the onChange subscription pushes to /desk and /van.
 
 const sfn = new SFNClient({});
+const geo = new LocationClient({});
 const lambda = new LambdaClient({});
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const T = {
@@ -812,16 +816,72 @@ async function nightRows(table: string, night: string): Promise<Item[]> {
 
 /** One public slot for this IST day (atomic); false once the cap is reached. Taken before writing, so a failed write still uses it. */
 async function takeReportSlot(now: Date): Promise<boolean> {
+  return takeDailySlot('report', PUBLIC_REPORTS_PER_DAY, now);
+}
+
+/** One of `cap` slots for `kind` in this IST day (an atomic counter in the counter table, removed by its TTL). */
+async function takeDailySlot(kind: string, cap: number, now: Date): Promise<boolean> {
   const day = new Date(now.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
   try {
-    await db.send(new UpdateCommand({ TableName: T.counter, Key: { key: `cap#report#${day}` },
+    await db.send(new UpdateCommand({ TableName: T.counter, Key: { key: `cap#${kind}#${day}` },
       UpdateExpression: 'ADD #n :one SET expiresAt = if_not_exists(expiresAt, :exp)', ConditionExpression: 'attribute_not_exists(#n) OR #n < :cap',
       ExpressionAttributeNames: { '#n': 'n' },
-      ExpressionAttributeValues: { ':one': 1, ':cap': PUBLIC_REPORTS_PER_DAY, ':exp': Math.floor(Date.parse(`${day}T00:00:00+05:30`) / 1000) + 2 * 86400 } }));
+      ExpressionAttributeValues: { ':one': 1, ':cap': cap, ':exp': Math.floor(Date.parse(`${day}T00:00:00+05:30`) / 1000) + 2 * 86400 } }));
     return true;
   } catch (e) {
     if ((e as Error).name === 'ConditionalCheckFailedException') return false;
     throw e;
+  }
+}
+
+// ---- getRoute (desk): one real drive for the video, van → spot → shelter (Amazon Location, HERE, Car; CLAUDE.md §6.6).
+
+/** Real Location routes per IST day ($0.50 per 1,000); past it, /desk gets the straight-line sketch. */
+export const ROUTES_PER_DAY = 200;
+// path: [[lat, lng], ...] as a value: AppSync encodes the AWSJSON field itself (a string here would arrive encoded twice).
+export type RouteReply = { ok: boolean; code: string; source?: 'location' | 'straight-line'; path?: number[][]; distanceKm?: number;
+  durationMin?: number; vanId?: string; shelterId?: string; cached?: boolean };
+type LatLng = { lat: number; lng: number };
+
+// shortcut: a per-container cache (lost on a cold start); enough for repeat clicks during a demo. Use the counter table if it must survive.
+const routeCache = new globalThis.Map<string, RouteReply>();
+/** Same van position (to ~100 m), spot and shelter: the same route. */
+export const routeKey = (van: LatLng, spotId: string, shelterId: string) => `${van.lat.toFixed(3)},${van.lng.toFixed(3)}|${spotId}|${shelterId}`;
+
+/** Straight lines van → spot → shelter, with /core's fallback travel time (the simulator's own assumption). */
+export function straightRoute(stops: LatLng[], code: string): RouteReply {
+  const legs = stops.slice(1).map((p, i) => [stops[i], p] as const);
+  const km = legs.reduce((n, [a, b]) => n + (distanceM(a, b) / 1000) * DETOUR_FACTOR, 0);
+  const min = legs.reduce((n, [a, b]) => n + straightLineMinutes([a.lat, a.lng], [b.lat, b.lng]), 0);
+  return { ok: true, code, source: 'straight-line', path: stops.map((p) => [p.lat, p.lng]), distanceKm: Math.round(km * 10) / 10, durationMin: Math.round(min) };
+}
+
+export async function getRoute(spotId: string, now = new Date()): Promise<RouteReply> {
+  const spot = await get(T.spot, spotId);
+  if (!spot) return { ok: false, code: 'NOT_FOUND' };
+  const vanId = spot.vanId as string | undefined;
+  const shelterId = (spot.groups as Group[]).find((g) => g.holdShelterId)?.holdShelterId;
+  if (!vanId || !shelterId) return { ok: false, code: 'NO_ROUTE' }; // the route needs the case's van and a held bed
+  const [van, shelter] = await Promise.all([get(T.van, vanId), get(T.shelter, shelterId)]);
+  if (!van || !shelter) return { ok: false, code: 'NOT_FOUND' };
+  const stops = [van, spot, shelter].map((p) => ({ lat: p.lat as number, lng: p.lng as number }));
+  const key = routeKey(stops[0], spotId, shelterId);
+  const hit = routeCache.get(key);
+  if (hit) return { ...hit, cached: true };
+  const ids = { vanId, shelterId, cached: false };
+  if (!(await takeDailySlot('route', ROUTES_PER_DAY, now))) return { ...straightRoute(stops, 'DAILY_LIMIT'), ...ids };
+  try {
+    const lngLat = (p: LatLng) => [p.lng, p.lat];
+    const r = await geo.send(new CalculateRouteCommand({ CalculatorName: process.env.ROUTE_CALCULATOR!, TravelMode: 'Car', DistanceUnit: 'Kilometers',
+      DeparturePosition: lngLat(stops[0]), WaypointPositions: [lngLat(stops[1])], DestinationPosition: lngLat(stops[2]), IncludeLegGeometry: true }));
+    const path = (r.Legs ?? []).flatMap((l) => (l.Geometry?.LineString ?? []).map(([lng, lat]) => [lat, lng]));
+    const reply: RouteReply = { ok: true, code: 'OK', source: 'location', path, distanceKm: Math.round((r.Summary?.Distance ?? 0) * 10) / 10,
+      durationMin: Math.round((r.Summary?.DurationSeconds ?? 0) / 60), ...ids };
+    routeCache.set(key, reply);
+    return reply;
+  } catch (e) {
+    console.warn('getRoute fell back to straight lines:', (e as Error).name); // the desk still sees a route, marked as a sketch
+    return { ...straightRoute(stops, 'ROUTE_FAILED'), ...ids };
   }
 }
 
@@ -923,7 +983,7 @@ export function fromBackend(id: Identity, roles = (process.env.BACKEND_ROLES ?? 
   return !!role && roles.includes(role) && !id!.cognitoIdentityPoolId && !id!.cognitoIdentityId && id!.claims === undefined;
 }
 
-export const handler = async (event: AmplifyEvent): Promise<Change | ReportReceipt | ReporterStatus | null> => {
+export const handler = async (event: AmplifyEvent): Promise<Change | ReportReceipt | ReporterStatus | RouteReply | null> => {
   if (BACKEND_ONLY.has(event.fieldName) && !fromBackend(event.identity)) throw new Error(`Unauthorized: ${event.fieldName} is for the backend only`);
   const a = event.arguments;
   if (isDemo(event.identity)) {
@@ -943,6 +1003,7 @@ export const handler = async (event: AmplifyEvent): Promise<Change | ReportRecei
     case 'submitReport': return submitReport(a as Record<string, unknown>, isPublicCaller(event.identity) || isDemo(event.identity)); // demo reports are capped like public ones
     case 'reportChange': return reportChange(a.spotId!, (a as { eventId?: string }).eventId!);
     case 'getStatus': return getStatus((a as { token?: string }).token!);
+    case 'getRoute': return getRoute(a.spotId!);
     case 'dispatchSpot': return dispatchSpot(a.spotId!, (typeof a.plan === 'string' ? JSON.parse(a.plan) : a.plan) as DispatchPlan); // AWSJSON: string or parsed
     default: throw new Error(`Unknown field ${event.fieldName}`);
   }

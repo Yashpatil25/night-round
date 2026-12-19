@@ -58,6 +58,7 @@ export default function Desk() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
   const [stopped, setStopped] = useState(false); // a stopped Live replay night: no case actions
+  const [route, setRoute] = useState<{ spotId: string; line: [number, number][]; text: string; attribution?: string } | null>(null);
 
   useEffect(() => { whoAmI().then(setWho); }, []);
   const isDesk = !!who?.groups.includes('desk');
@@ -112,6 +113,7 @@ export default function Desk() {
     setEvents([]);
     setMessage('');
     setStopped(false);
+    setRoute(null);
     if (isDesk) load(night);
   }, [night, isDesk, load]);
 
@@ -141,6 +143,25 @@ export default function Desk() {
       else apply(r.data);
     } catch (e) {
       setMessage(`${label}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function showRoute(s: Spot) {
+    setBusy('Route');
+    setMessage('');
+    try {
+      const r = await api().queries.getRoute({ spotId: s.id });
+      const d = r.data;
+      if (r.errors?.length || !d?.ok) { setMessage(`Route: ${r.errors?.map((e) => e.message).join('; ') ?? CODE_TEXT[d?.code ?? ''] ?? d?.code ?? 'no reply'}`); return; }
+      const line = (typeof d.path === 'string' ? JSON.parse(d.path) : d.path) as [number, number][];
+      const how = d.source === 'location' ? 'by car (Amazon Location, routing © HERE)'
+        : `straight-line sketch (${d.code === 'DAILY_LIMIT' ? 'today’s 200 routes are used up' : 'routing unavailable'})`;
+      setRoute({ spotId: s.id, line, text: `Route for ${s.place}: van ${d.vanId} → spot → ${d.shelterId}, ${d.distanceKm} km, about ${d.durationMin} min, ${how}.`,
+        attribution: d.source === 'location' ? 'Routing © HERE' : undefined });
+    } catch (e) {
+      setMessage(`Route: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy('');
     }
@@ -194,7 +215,10 @@ export default function Desk() {
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Map points={points} className="h-[28rem] w-full rounded border border-slate-200" />
+        <div className="space-y-1">
+          <Map points={points} line={route?.line} lineAttribution={route?.attribution} className="h-[28rem] w-full rounded border border-slate-200" />
+          {route && <p className="text-sm" role="status">{route.text}</p>}
+        </div>
         <section aria-label="Vans" className="space-y-2">
           <h2 className="font-semibold">Vans</h2>
           {vanList.length === 0 && <p className="text-sm text-slate-600">No vans.</p>}
@@ -228,6 +252,9 @@ export default function Desk() {
               {s.synthetic && <span className="rounded bg-slate-200 px-1">synthetic</span>}
               {s.vanId && <span>van {s.vanId}</span>}
               {stopped && ACTIVE.has(s.status) && <span className="ml-auto text-slate-600">replay stopped</span>}
+              {!stopped && ACTIVE.has(s.status) && s.vanId && s.groups.some((g) => g.holdShelterId) && (
+                <button className="rounded border border-slate-300 px-2 py-1" disabled={!!busy} onClick={() => showRoute(s)}>Route</button>
+              )}
               {!stopped && s.status === 'offered' && s.vanId && (
                 <button className="ml-auto rounded bg-slate-900 px-2 py-1 text-white disabled:opacity-50" disabled={!!busy}
                   onClick={() => act(`Accept by phone for ${s.vanId}`, () => api().mutations.operatorAcceptByPhone({ spotId: s.id, vanId: s.vanId! }))}>
