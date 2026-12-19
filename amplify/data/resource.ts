@@ -338,6 +338,17 @@ export const schema = a.schema({
     .handler(a.handler.function(replay))
     .authorization((allow) => [allow.groups(['desk'])]),
 
+  // /desk: the drive van → spot → shelter for a case with a van and a held bed (Amazon Location, HERE, Car). `path` is
+  // [[lat, lng], ...]. Straight lines (source 'straight-line') past 200 real routes a day (DAILY_LIMIT) or on an error (ROUTE_FAILED).
+  Route: a.customType({ ok: a.boolean().required(), code: a.string().required(), source: a.string(), path: a.json(), distanceKm: a.float(),
+    durationMin: a.float(), vanId: a.id(), shelterId: a.id(), cached: a.boolean() }),
+  getRoute: a
+    .query()
+    .arguments({ spotId: a.id().required() })
+    .returns(a.ref('Route'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.groups(['desk'])]),
+
   // /van/[id]: the job's Hindi voice line (Polly Kajal neural, cached in S3 by text hash). Null without an offer or assignment.
   OfferVoice: a.customType({ url: a.url().required(), text: a.string().required(), expiresAt: a.datetime().required(), cached: a.boolean().required() }),
   getOfferVoice: a

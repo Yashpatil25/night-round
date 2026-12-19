@@ -4,6 +4,7 @@ import { defineBackend } from '@aws-amplify/backend';
 import { Aspects, CfnResource, Duration, RemovalPolicy, Stack, TagManager, Tags, type IAspect } from 'aws-cdk-lib';
 import { AttributeType, BillingMode, Table } from 'aws-cdk-lib/aws-dynamodb';
 import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
+import { CfnRouteCalculator } from 'aws-cdk-lib/aws-location';
 import { CfnFunction, EventSourceMapping, FilterCriteria, FilterRule, StartingPosition } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
 import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
@@ -63,6 +64,12 @@ backend.simulate.addEnvironment('ENGINE_VERSION', `core-${engine.digest('hex').s
 // submitReport's public daily cap: one counter item per IST day in the same table (key cap#report#<day>), TTL-removed.
 simCache.grantReadWriteData(backend.mutations.resources.lambda);
 backend.mutations.addEnvironment('COUNTER_TABLE', simCache.tableName);
+
+// One HERE route calculator for /desk's getRoute (R1 19 Dec): Car routes, $0.50 per 1,000, capped at 200 a day in the handler.
+const mutationsFn = backend.mutations.resources.lambda;
+const routes = new CfnRouteCalculator(Stack.of(mutationsFn), 'Routes', { calculatorName: `${Stack.of(mutationsFn).stackName}-routes`, dataSource: 'Here' });
+backend.mutations.addEnvironment('ROUTE_CALCULATOR', routes.calculatorName);
+mutationsFn.addToRolePolicy(new PolicyStatement({ actions: ['geo:CalculateRoute'], resources: [routes.attrCalculatorArn] }));
 
 // Fill the cache on every deploy: the public replay only reads precomputed results (§6.4), and the
 // cache key changes with the engine version and the shelter data. One async invoke per night (40 runs each,
