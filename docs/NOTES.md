@@ -49,4 +49,39 @@ Timestamped lines, newest at the bottom (IST). Format: `HH:MM what happened → 
 - 19:35 A: fixtures for /app + results table → core/fixtures/ holds real simulate() output in the exact simulateNight / compareNights response shapes, and keyMoments() picks the "pause here" events with a plain-language why. docs/results.md is generated from the same 20-seed runs, and a test fails if either drifts from the engine. Found on the way: the key moment for "reassigned" explained the automatic ladder even on the baseline (which only reassigns after the assumed 30 min) → it now has its own wording; two event texts had grammar slips ("the same a woman alone", "1 group need").
 - 20:02 B: Live replay false ambers (#30, found by Vedansh): the crews ticked every 2 s, but at 1/120 amber comes 2 s after an offer → 3 false ambers on van-A in the first yashdev run. Fix: 0.5 s tick inside the running feeder, a silent van finishes its job but accepts no new offer, stand-in "I'm available" (logged as a "Stand-in recovery" notice) for any van blocked without a script silence. Re-run on yashdev at 1/120 and 1/60: amber + reassignment only for van-B within 23:25–00:10, 0 recoveries, 0 log errors, 0 running executions; ~461 transitions for both runs.
 - 20:02 B: **P2 for Sat 19 Dec:** (1) "dispatchSpot SPOT CONFLICT" (concurrent dispatcher runs; the conditional write already picks one winner) → one INFO line instead of a WARN. (2) The replay night counter moves after the ALREADY_RUNNING check (today a refused start still uses a number: nights -s7-3, -s7-5). (3) The video is filmed at 1/60 after a 20-second warm-up run (warm Lambdas, no cold-start lag on camera).
+- 20:38 B: Polly voice on yashdev (#34, draft → ready): Kajal neural, hi-IN. Kajal is filed as en-IN with hi-IN as an additional language, so `describe-voices --language-code hi-IN` lists no neural voice unless `--include-additional-language-codes` is added. The spoken line is Devanagari (romanised Hindi sounded wrong) with a short spoken name per shelter; the screen text stays romanised. Clips are cached in S3 by a hash of the spoken text plus a version (v2): the second call is `cached: true`, the unsigned URL gets 403.
 - 21:09 B: **P2:** tie each van login to its van id (e.g. a Cognito attribute `vanId`, checked in the mutations Lambda). Today any signed-in `van` user may act for any van: acceptOffer, recordPickup, recordOutcome, vanAvailable.
+- 21:38 B: Live replay with crews that record the pickup (yashdev, night replay-2026-01-06-s7-7, 1/120): 30 pickups, every one with its counts; the scripted family shows "Crew found 2, not 3. 1 bed released."; amber 23:38 and reassignment 23:46 for van-B only, available again 00:10; 0 stand-in recoveries, 0 log errors, ~298 transitions, 0 running executions after stopReplay.
+- 22:29 B: crew finds more people than any shelter has room for, and that's the spot's only group → the van carried no one and "inside" would have closed the spot on the people still there. Fixed locally on b/pickup-split: recordOutcome `inside` with nobody on board answers NOBODY_ON_BOARD, and recordPickup with no group riding reopens the case (spot open, red_no_bed, queued again), frees the van and posts a desk notice "No bed for group at <spot> — needs a manual call".
+- 22:36–23:13 B: merged in order, each next PR retargeted to main as its base merged: #25 (CLAUDE.md v2.3.2) → #28 (contracts) → #29 (submitReport + getStatus) → #30 (startReplay/stopReplay/getReplay) → #31 (demo group). Production builds 20–24 all SUCCEED (Deployed 22:41, 22:48, 22:58, 23:05, 23:13). The production replay Lambda has project=winter-hacks and 1-day logs. #27 rebased on main after #28 (`1983bcf`); #34 retargeted to main and marked ready.
+
+## Sat 19 Dec
+- 11:01 B: R1 #2 on production: Cognito users desk1 (desk), van-A, van-B (van), desk-demo (desk + demo), van-demo (van + demo), logins `<name>@example.com`, no email sent; passwords only in `E:\Tools\private\production-users.txt` (never print it; demo passwords go to judges via the submission form, never the README). Sign-in test (SRP, reads the file, prints only the result): desk1 → groups desk, desk-demo → groups demo,desk. Van rows van-A/B/C idle at the /core start points; the dispatcher ran 3× on them with 0 spots, 0 errors.
+- 11:10 B handoff. Nothing is running (0 case executions on yashdev and production). **R2: credits $138.770108**, $0.83 below Friday's $139.599842. Most likely Friday's production builds billed late: 9 builds, 52 build-minutes ≈ $0.52 at $0.01 per build-minute; the other ~$0.31 is not identified (no Cost Explorer). Expected build cost from now on: ~$0.05–0.07 per production build (5–7 min).
+  - **Production (main, build 24):** #25 #28 #29 #30 #31 merged and Deployed. Users and vans as at 11:01. **/replay and /desk still 404 in production:** main has only `app/page.tsx` and `app/layout.tsx`; C's screens aren't merged. simulateNight answers the API key.
+  - **Open PRs:** #34 Polly voice (base main, ready) → then #27 NS-only replays (rebased on main, mergeable). #33 README draft (Vedansh). This NOTES PR.
+  - **yashdev** runs `local/yashdev-voice-pickup-crews` `677721c` (voice + recordPickup/splitGroup + replay crews). The newer tree `36cd015` (NOBODY_ON_BOARD + reopen on no ride) is NOT deployed.
+  - **Local branches, not pushed:**
+    - `b/pickup-split`: recordPickup + splitGroup, all-zero counts → BAD_COUNTS, NOBODY_ON_BOARD, reopen when no group rides; api.md updated.
+    - `b/replay-pickup` (on it): replay crews call recordPickup with the generator's true counts, inside 5 replay-minutes later.
+    - Together these are the recordPickup PR, opened after the stack merges. When rebasing it onto main, add to api.md's startReplay crew line: crews record the pickup 10 replay-minutes after accepting with the counts they really find, then `inside` 5 replay-minutes later.
+    - `b/replay-followups`: stand-in recovery notice once per block, duplicate backend.ts comment removed, counter after ALREADY_RUNNING, SPOT CONFLICT → one INFO line per run. Based on b/demo-group (now merged): rebase onto main, then PR.
+    - `b/no-self-signup` (`48c6089`): `AllowAdminCreateUserOnly: true` on the user pool (see the risk below). R1 list before any deploy.
+  - **Next, in order:**
+    1. Merge #34, then #27.
+    2. Self sign-up PR (R1 first).
+    3. Follow-up PR from b/replay-followups.
+    4. recordPickup PR.
+    5. Refusal re-check (02:00 or +60 min).
+    6. One Amazon Location route.
+    7. EventBridge Tonight (last).
+    8. Film at 1/60 after a 20-second warm-up run.
+  - **Open items / risks:**
+    - **Self sign-up is open in production:** `AllowAdminCreateUserOnly: false`, the Amplify default. A stranger can create an account: no group, so no desk/van data, but it counts as a user and toward monthly active users. Fix on b/no-self-signup. Vinayak's sign-in screen must hide "Create account" (Authenticator `hideSignUp`).
+    - **#29 shortcut 1 (Vedansh's review):** a report about a different person at an `offered`/`assigned` spot joins it but gets no bed until the outcome reopens the spot. A short delay for that person, not a lost case.
+    - **#29 shortcut 2:** that reporter's first status line is the spot's current one (e.g. "Van A is on the way"), which may be about someone else.
+    - Any `van` user may act for any van (P2: tie each login to its van id).
+    - A reopened spot is offered again on the next dispatcher trigger (a spot opening or a van going idle), not when only a shelter count changes.
+    - The public submitReport cap (30 per IST day) is shared by all API-key callers.
+    - Headline metric still needs a team call.
+  - **Cleanup:** `git worktree remove` the `nr-claude` worktree (#25 merged); delete local branches `local/yashdev-22-24-29`, `local/yashdev-main-29` and `local/yashdev-voice-pickup`; keep the `night-round-review` worktree.
