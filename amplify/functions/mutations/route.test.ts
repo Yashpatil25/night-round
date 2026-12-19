@@ -43,7 +43,7 @@ test('getRoute: one Location call van → spot → shelter (lng/lat in, lat/lng 
     const r = await getRoute('n:spot-1');
     assert.deepEqual({ ok: r.ok, code: r.code, source: r.source, km: r.distanceKm, min: r.durationMin, van: r.vanId, shelter: r.shelterId, cached: r.cached },
       { ok: true, code: 'OK', source: 'location', km: 2.4, min: 8, van: 'van-A', shelter: 'NS113', cached: false });
-    assert.deepEqual(JSON.parse(r.path!), [[28.6675, 77.2289], [28.66, 77.231], [28.66, 77.231], [28.6498, 77.2337]]);
+    assert.deepEqual(r.path, [[28.6675, 77.2289], [28.66, 77.231], [28.66, 77.231], [28.6498, 77.2337]]);
     assert.deepEqual(calls.geo[0], { CalculatorName: undefined, TravelMode: 'Car', DistanceUnit: 'Kilometers', DeparturePosition: [77.2289, 28.6675],
       WaypointPositions: [[77.2334, 28.6507]], DestinationPosition: [77.2337, 28.6498], IncludeLegGeometry: true });
     const again = await getRoute('n:spot-1');
@@ -59,7 +59,7 @@ test('getRoute: past 200 a day, or when Location fails, the desk gets a straight
     const r = await getRoute('n:spot-2');
     assert.deepEqual([r.ok, r.code, r.source], [true, 'DAILY_LIMIT', 'straight-line']);
     assert.equal(calls.geo.length, 0); // no Location call once the cap is reached
-    assert.deepEqual(JSON.parse(r.path!), [[28.6675, 77.2289], [28.6507, 77.2334], [28.6498, 77.2337]]);
+    assert.deepEqual(r.path, [[28.6675, 77.2289], [28.6507, 77.2334], [28.6498, 77.2337]]);
     assert.ok(r.distanceKm! > 1.8 && r.distanceKm! < 3, String(r.distanceKm)); // ~1.9 km straight × 1.4 detour
   });
   spot('n:spot-3');
