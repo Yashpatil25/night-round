@@ -1,0 +1,253 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import { CONNECTION_STATE_CHANGE, ConnectionState, generateClient } from 'aws-amplify/data';
+import { Hub } from 'aws-amplify/utils';
+import type { Schema } from '../../amplify/data/resource';
+import Map, { type MapPoint } from '../components/Map';
+import { whoAmI, type Who } from '../lib/session';
+import { nightOf, upsert, useful } from './live';
+
+type Spot = Schema['SpotRow']['type'];
+type Van = Schema['VanRow']['type'];
+type Shelter = Schema['ShelterRow']['type'];
+type Ev = Schema['EventRow']['type'];
+type Change = Schema['Change']['type'];
+type Page<T> = { data: T[]; nextToken?: string | null; errors?: { message: string }[] };
+
+let client: ReturnType<typeof generateClient<Schema>> | undefined;
+const api = () => (client ??= generateClient<Schema>({ authMode: 'userPool' })); // after Amplify.configure has run
+
+async function all<T>(page: (nextToken?: string | null) => Promise<Page<T>>): Promise<T[]> {
+  const out: T[] = [];
+  let token: string | null | undefined;
+  do {
+    const r = await page(token);
+    if (r.errors?.length) throw new Error(r.errors.map((e) => e.message).join('; '));
+    out.push(...r.data);
+    token = r.nextToken;
+  } while (token);
+  return out;
+}
+
+const ACTIVE = new Set(['open', 'offered', 'assigned', 'picked']);
+const NOTICE = new Set(['notice', 'amber', 'red_no_van', 'red_no_bed']);
+const CODE_TEXT: Record<string, string> = {
+  ALREADY_TAKEN: 'another van already accepted it',
+  NOT_OFFERED: 'it is no longer waiting for that van',
+  NOT_BLOCKED: 'the van is not blocked',
+  DEMO_SYNTHETIC_ONLY: 'demo accounts can act only on the Live replay’s synthetic cases',
+};
+const hhmm = (t: string) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
+const free = (s: Shelter) => Math.max(0, s.capacity - s.lastNightOccupied - s.held - s.checkedIn);
+const people = (s: Spot) => s.groups.map((g) => `${g.count} ${g.category}${g.elderly ? ' (elderly)' : ''}`).join(', ');
+const alertColor = (s: Spot) => (s.alert.startsWith('red') ? '#dc2626' : s.alert === 'amber' ? '#d97706' : '#2563eb');
+
+export default function Desk() {
+  const [who, setWho] = useState<Who | null | undefined>(undefined);
+  const [nightInput, setNightInput] = useState(() => nightOf(new Date().toISOString()));
+  const [night, setNight] = useState(nightInput);
+  const nightRef = useRef(night);
+  const seq = useRef(0);
+  const [spots, setSpots] = useState<Record<string, Spot>>({});
+  const [vans, setVans] = useState<Record<string, Van>>({});
+  const [shelters, setShelters] = useState<Record<string, Shelter>>({});
+  const [events, setEvents] = useState<Ev[]>([]);
+  const [conn, setConn] = useState('Connecting');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState('');
+
+  useEffect(() => { whoAmI().then(setWho); }, []);
+  const isDesk = !!who?.groups.includes('desk');
+
+  const addEvents = useCallback((rows: Ev[]) => setEvents((prev) => {
+    const byId = new globalThis.Map(prev.map((e) => [e.id, e]));
+    rows.forEach((e) => byId.set(e.id, e));
+    return [...byId.values()].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 200);
+  }), []);
+
+  const apply = useCallback((c: Change | null | undefined) => {
+    if (!c || !useful(c)) return; // handover §2: ignore ok = false, and Changes with no spot, van or event
+    if (c.spot && c.spot.night === nightRef.current) setSpots((p) => upsert(p, c.spot!));
+    if (c.van) setVans((p) => upsert(p, c.van!));
+    if (c.shelters?.length) setShelters((p) => c.shelters!.reduce((m, s) => upsert(m, s), p));
+    if (c.event && c.event.night === nightRef.current) addEvents([c.event]);
+  }, [addEvents]);
+
+  // Merges by version into what is on screen, so a slow reply never undoes a newer pushed row.
+  const load = useCallback(async (n: string) => {
+    const mine = ++seq.current;
+    try {
+      const m = api().models;
+      const [sp, vs, sh, ev] = await Promise.all([
+        // shortcut: scans the Spot table with a night filter; add a night index if nights grow past a few thousand spots.
+        all<Spot>((nextToken) => m.Spot.list({ filter: { night: { eq: n } }, limit: 1000, nextToken }) as Promise<Page<Spot>>),
+        all<Van>((nextToken) => m.Van.list({ nextToken }) as Promise<Page<Van>>),
+        all<Shelter>((nextToken) => m.Shelter.list({ nextToken }) as Promise<Page<Shelter>>),
+        // shortcut: the latest 200 events only; page back if the desk needs the whole night's log.
+        m.Event.listEventByNightAndT({ night: n }, { sortDirection: 'DESC', limit: 200 }) as Promise<Page<Ev>>,
+      ]);
+      if (mine !== seq.current || n !== nightRef.current) return; // a newer load, or another night
+      if (ev.errors?.length) throw new Error(ev.errors.map((e) => e.message).join('; '));
+      setSpots((p) => sp.reduce((acc, s) => upsert(acc, s), p));
+      setVans((p) => vs.reduce((acc, v) => upsert(acc, v), p));
+      // Only DUSIB shelters (NS codes): yashdev also holds a test row.
+      setShelters((p) => sh.filter((s) => /^NS\d+$/.test(s.id)).reduce((acc, s) => upsert(acc, s), p));
+      addEvents(ev.data);
+    } catch (e) {
+      setMessage(`Could not load the night: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, [addEvents]);
+
+  // A new night starts empty.
+  useEffect(() => {
+    nightRef.current = night;
+    setSpots({});
+    setEvents([]);
+    setMessage('');
+    if (isDesk) load(night);
+  }, [night, isDesk, load]);
+
+  // Live pushes. A push sent while the socket is down is never redelivered, so reload on every reconnect.
+  useEffect(() => {
+    if (!isDesk) return;
+    const sub = api().subscriptions.onChange().subscribe({
+      next: apply,
+      error: (e: unknown) => setMessage(`Live updates stopped: ${e instanceof Error ? e.message : JSON.stringify(e)}`),
+    });
+    const stop = Hub.listen('api', ({ payload }) => {
+      if (payload.event !== CONNECTION_STATE_CHANGE) return;
+      const state = (payload.data as { connectionState: string }).connectionState;
+      setConn(state);
+      if (state === ConnectionState.Connected) load(nightRef.current);
+    });
+    return () => { sub.unsubscribe(); stop(); };
+  }, [isDesk, apply, load]);
+
+  async function act(label: string, run: () => Promise<{ data?: Change | null; errors?: { message: string }[] }>) {
+    setBusy(label);
+    setMessage('');
+    try {
+      const r = await run();
+      if (r.errors?.length) setMessage(`${label}: ${r.errors.map((e) => e.message).join('; ')}`);
+      else if (!r.data?.ok) setMessage(`${label}: not done, ${CODE_TEXT[r.data?.code ?? ''] ?? r.data?.code ?? 'no reply'}.`);
+      else apply(r.data);
+    } catch (e) {
+      setMessage(`${label}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function useReplay() {
+    const r = await api().queries.getReplay();
+    if (r.data?.night) { setNightInput(r.data.night); setNight(r.data.night); } else setMessage('No Live replay is running.');
+  }
+
+  if (who === undefined) return <p>Checking sign-in…</p>;
+  if (!who) return <p><Link className="underline" href="/login">Sign in</Link> to use the night desk.</p>;
+  if (!isDesk) return <p>This page is for the night desk. You are signed in as {who.email}{who.vanId && <> (<Link className="underline" href="/van">van {who.vanId}</Link>)</>}.</p>;
+
+  const spotList = Object.values(spots).sort((a, b) =>
+    Number(ACTIVE.has(b.status)) - Number(ACTIVE.has(a.status)) || b.risk.total - a.risk.total);
+  const vanList = Object.values(vans).sort((a, b) => a.id.localeCompare(b.id));
+  const shelterList = Object.values(shelters);
+  const notices = events.filter((e) => NOTICE.has(e.kind)).slice(0, 8);
+  const points: MapPoint[] = [
+    ...shelterList.map((s) => ({ id: s.id, lat: s.lat, lng: s.lng, color: '#16a34a', radius: 5,
+      label: `${s.id} ${s.name}: about ${free(s)} beds free (estimated from DUSIB’s last nightly report, ${s.occupancyDate})` })),
+    ...spotList.filter((s) => ACTIVE.has(s.status)).map((s) => ({ id: s.id, lat: s.lat, lng: s.lng, color: alertColor(s), radius: 9,
+      label: `${s.place}: risk ${Math.round(s.risk.total)}, ${s.status}${s.alert !== 'none' ? `, ${s.alert}` : ''}` })),
+    ...vanList.map((v) => ({ id: v.id, lat: v.lat, lng: v.lng, pin: true, label: `${v.id}: ${v.status}, ${v.onboard}/${v.seats} on board` })),
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <h1 className="mr-auto text-2xl font-semibold">Night desk</h1>
+        <form className="flex items-end gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); setNight(nightInput.trim()); }}>
+          <label className="text-sm">
+            <span className="block">Night</span>
+            <input className="rounded border border-slate-300 px-2 py-1" value={nightInput} onChange={(e) => setNightInput(e.target.value)} />
+          </label>
+          <button className="rounded border border-slate-300 px-3 py-1">Show</button>
+        </form>
+        <button className="rounded border border-slate-300 px-3 py-1" onClick={useReplay}>Running replay</button>
+        <span role="status" className={`text-sm ${conn === ConnectionState.Connected ? 'text-green-700' : 'text-amber-700'}`}>
+          {conn === ConnectionState.Connected ? 'Live' : `Not live (${conn})`}
+        </span>
+      </div>
+      {message && <p role="alert" className="rounded bg-amber-50 px-3 py-2 text-amber-900">{message}</p>}
+
+      {notices.length > 0 && (
+        <section aria-label="Notices" className="rounded border border-amber-300 bg-amber-50 p-3">
+          <h2 className="font-semibold">Notices</h2>
+          <ul className="text-sm">{notices.map((e) => <li key={e.id}>{hhmm(e.t)} {e.text}</li>)}</ul>
+        </section>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Map points={points} className="h-[28rem] w-full rounded border border-slate-200" />
+        <section aria-label="Vans" className="space-y-2">
+          <h2 className="font-semibold">Vans</h2>
+          {vanList.length === 0 && <p className="text-sm text-slate-600">No vans.</p>}
+          {vanList.map((v) => (
+            <div key={v.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 bg-white p-2 text-sm">
+              <b>{v.id}</b>
+              <span className={v.status === 'blocked' ? 'text-red-700' : ''}>{v.status}</span>
+              <span>{v.onboard}/{v.seats} on board</span>
+              {v.spotId && <span className="text-slate-600">case {spots[v.spotId]?.place ?? v.spotId}</span>}
+              {v.status === 'blocked' && (
+                <button className="ml-auto rounded border border-slate-300 px-2 py-1" disabled={!!busy}
+                  onClick={() => act(`Mark ${v.id} available`, () => api().mutations.vanAvailable({ vanId: v.id }))}>
+                  Mark available
+                </button>
+              )}
+            </div>
+          ))}
+        </section>
+      </div>
+
+      <section aria-label="Cases" className="space-y-2">
+        <h2 className="font-semibold">Cases, highest risk first ({spotList.filter((s) => ACTIVE.has(s.status)).length} open)</h2>
+        {spotList.length === 0 && <p className="text-sm text-slate-600">No cases for night {night}.</p>}
+        {spotList.map((s) => (
+          <article key={s.id} className={`rounded border bg-white p-3 text-sm ${ACTIVE.has(s.status) ? 'border-slate-300' : 'border-slate-200 opacity-60'}`}>
+            <div className="flex flex-wrap items-center gap-2">
+              <b>{s.place}</b>
+              <span>{s.status}</span>
+              {s.alert !== 'none' && <span className="rounded px-1 text-white" style={{ background: alertColor(s) }}>{s.alert}</span>}
+              {s.synthetic && <span className="rounded bg-slate-200 px-1">synthetic</span>}
+              {s.vanId && <span>van {s.vanId}</span>}
+              {s.status === 'offered' && s.vanId && (
+                <button className="ml-auto rounded bg-slate-900 px-2 py-1 text-white disabled:opacity-50" disabled={!!busy}
+                  onClick={() => act(`Accept by phone for ${s.vanId}`, () => api().mutations.operatorAcceptByPhone({ spotId: s.id, vanId: s.vanId! }))}>
+                  {s.vanId} accepted by phone
+                </button>
+              )}
+            </div>
+            <p>{people(s)}</p>
+            <p>
+              <b>Risk {Math.round(s.risk.total)}</b>{' '}
+              <span className="text-slate-600">= who {s.risk.who} + cold {s.risk.cold} + waiting {s.risk.wait} + extra people {s.risk.extra} + injured {s.risk.injured}</span>
+            </p>
+            {s.risk.injured > 0 && <p className="text-red-700">Injured: call 112 if the person is hurt or not responding.</p>}
+            <p className="text-slate-600">{s.statusLine}</p>
+          </article>
+        ))}
+      </section>
+
+      <section aria-label="Event log">
+        <h2 className="font-semibold">Event log</h2>
+        <ul className="max-h-80 overflow-y-auto text-sm">
+          {events.map((e) => (
+            <li key={e.id} className={NOTICE.has(e.kind) ? 'text-amber-800' : ''}>
+              {hhmm(e.t)} <span className="text-slate-500">[{e.service}]</span> {e.text}{e.synthetic ? ' (synthetic)' : ''}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
