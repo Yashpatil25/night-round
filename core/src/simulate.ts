@@ -396,8 +396,10 @@ export async function simulate(input: SimulateInput): Promise<SimResult> {
       p.refused = true;
       p.refuses = false; // the truth records one refusal; the re-check is accepted (see the header)
       const m = now >= RECHECK_MIN ? now + 60 : RECHECK_MIN;
+      // A re-check after 04:00 can't happen: the rescue teams' shift is over (§4). Say so, don't promise one.
       if (m <= END_MIN) push(recheckAt, m, p.id);
-      log('refused', `At ${sp.place}: ${describe(p.category, p.actualCount, p.elderly)} chooses to stay. Blanket given; re-check at ${at(m).slice(11, 16)}.`, { spotId: sp.id, vanId });
+      const next = m <= END_MIN ? `re-check at ${at(m).slice(11, 16)}` : 'no re-check tonight: the rescue teams\' shift ends at 04:00';
+      log('refused', `At ${sp.place}: ${describe(p.category, p.actualCount, p.elderly)} chooses to stay. Blanket given; ${next}.`, { spotId: sp.id, vanId });
     }
     const willing = perGroup.map((ps) => ps.filter((p) => !refusers.includes(p)));
     const actual = willing.map((ps) => ps.reduce((n, p) => n + p.actualCount, 0));
@@ -462,7 +464,11 @@ export async function simulate(input: SimulateInput): Promise<SimResult> {
 
     if (boarded === 0 && left.length === 0) {
       const allRefused = refusers.length > 0;
-      setSpot(sp.id, (x) => ({ ...x, status: allRefused ? 'declined' : 'empty', alert: 'none', statusLine: allRefused ? 'Chose to stay; blanket given.' : 'No one was found there.', version: x.version + 1 }));
+      // The crew count left out the people who chose to stay (so their beds were released), but they are still
+      // here: a declined spot shows them, not "0 children". Groups keep their reports, so the merge audit is unchanged.
+      const staying = perGroup.map((ps) => ps.filter((p) => refusers.includes(p)).reduce((n, p) => n + p.actualCount, 0));
+      setSpot(sp.id, (x) => ({ ...x, status: allRefused ? 'declined' : 'empty', alert: 'none', statusLine: allRefused ? 'Chose to stay; blanket given.' : 'No one was found there.',
+        ...(allRefused ? { groups: x.groups.map((g, i) => ({ ...g, count: staying[i] ?? 0 })) } : {}), version: x.version + 1 }));
       if (!allRefused && found.size === 0) {
         metrics.wastedTrips += 1;
         log('empty', `${vanName(vanId)} finds no one at ${sp.place}.`, { spotId: sp.id, vanId });

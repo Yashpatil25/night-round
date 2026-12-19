@@ -182,3 +182,53 @@ describe('simulate: bad input → clear errors, never NaN', () => {
     await expect(simulate({ gen: ref(), shelters: SHELTERS, strategy: 'fast' as Strategy, tempByHour: TEMPS })).rejects.toThrow(/strategy/);
   });
 });
+
+describe('simulate: fixes from the frontend handover (19 Dec)', () => {
+  const NIGHTS = ['2026-01-06', '2026-01-08', '2026-01-12'];
+  const lastRows = (r: SimResult) => {
+    const rows = new Map<string, Spot>();
+    for (const f of r.timeline.frames) for (const s of f.spots) rows.set(s.id, s);
+    return [...rows.values()];
+  };
+
+  it('never promises a re-check after 04:00, and never logs one: the shift is over (3 nights × 20 seeds × both)', HEAVY, async () => {
+    let late = 0;
+    for (const date of NIGHTS) for (const seed of SEEDS) for (const strategy of ['nr', 'base'] as const) {
+      const r = await run(generateNight(seed, { date }), strategy);
+      for (const e of r.timeline.events) {
+        if (e.kind === 'refused') {
+          expect(e.text, `${date} s${seed} ${strategy} ${hhmm(e)}`).not.toMatch(/re-check at 0[4-9]/);
+          if (/no re-check tonight/.test(e.text)) { late += 1; expect(hhmm(e) >= '03:00').toBe(true); }
+        }
+        if (e.kind === 'recheck') expect(hhmm(e) <= '04:00' || hhmm(e) >= '22:00', `${date} s${seed} ${strategy}`).toBe(true);
+      }
+    }
+    expect(late, 'the nights do have refusals after 03:00 (11 on 19 Dec)').toBeGreaterThan(0);
+  });
+
+  it('a declined spot shows the people who chose to stay, not "0 children"; no active case ever has an empty group', HEAVY, async () => {
+    let declined = 0;
+    for (const date of NIGHTS) for (const seed of SEEDS) for (const strategy of ['nr', 'base'] as const) {
+      const r = await run(generateNight(seed, { date }), strategy);
+      for (const f of r.timeline.frames) for (const s of f.spots) {
+        if (['open', 'offered', 'assigned'].includes(s.status)) expect(s.groups.every((g) => g.count > 0), `${date} s${seed} ${strategy} ${s.id} ${s.status}`).toBe(true);
+      }
+      for (const s of lastRows(r).filter((x) => x.status === 'declined')) {
+        declined += 1;
+        expect(s.groups.reduce((n, g) => n + g.count, 0), `${date} s${seed} ${strategy} ${s.id}`).toBeGreaterThan(0);
+      }
+    }
+    expect(declined).toBeGreaterThan(0);
+  });
+
+  it('a wrong merge is caught by the crew count: 6 Jan seed 10, two look-alike women 54 m apart, both get a bed', async () => {
+    // Strangers with the same description, flags and place can't be told apart from anonymous reports, so they merge
+    // (generate.test.ts measures how often). The crew confirms who is there on arrival: that is the safety net.
+    const r = await run(ref(10), 'nr');
+    expect(r.metrics.wrongMerges).toBe(1);
+    const at = (kind: string) => r.timeline.events.filter((e) => e.kind === kind && /Paharganj side/.test(e.text));
+    expect(at('report_same').length).toBeGreaterThan(0);
+    expect(at('crew_count').map((e) => e.text)).toContainEqual(expect.stringMatching(/counts 2 .*, not 1: 1 extra booked/));
+    expect(at('picked').map((e) => e.text)).toContainEqual(expect.stringMatching(/picks up 2 at New Delhi station/));
+  });
+});
