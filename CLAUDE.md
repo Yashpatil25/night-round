@@ -1,4 +1,4 @@
-# Night Round: Team Context (Winter Hacks 2026) · v2.3.3, 19 Dec
+# Night Round: Team Context (Winter Hacks 2026) · v2.3.4, 19 Dec
 
 The single source of truth for the **whole team and every team member's AI coding assistant**.
 It lives in the repo root as `CLAUDE.md`. Read ALL of it before doing anything. If you're an AI assistant, follow every rule in §0 (R1–R9) strictly.
@@ -256,7 +256,7 @@ Central/Old Delhi (Jama Masjid, Meena Bazaar, Chandni Chowk, Kashmere Gate, Laho
 - **Crews without internet can accept by phone;** the operator marks it in one tap.
 - *P2 extras:* if the van hasn't arrived by the ETA + 15 min, a check-in alert goes to the crew, then the operator. If someone has been picked up but isn't marked inside after 30 min, an alert goes to the crew and the shelter caretaker.
 
-**5. Refusals are respected.** The person gets a blanket now and a re-check at **2 AM**, or **+60 min** if it's already past 2 AM. A second refusal is final for the night.
+**5. Refusals are respected.** The person gets a blanket now and a re-check at **2 AM**, or **+60 min** if it's already past 2 AM. **No re-check after the 04:00 shift end:** a refusal after 03:00 is final, and the line says so ("No re-check tonight: the rescue teams' shift ends at 04:00"). A second refusal is final for the night.
 
 **6. Closes the loop.** The reporter sees **one status line**, nothing else: "Reported. Finding a van and a bed." → "Van A is on the way." → "Picked up." → **"She's inside."** / "Chose to stay; blanket given." No personal data.
 
@@ -427,7 +427,7 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
      → if no van can come: Red (operator options) → wait for operator/van
   → Accepted → watch ETA (+15 min check-in, P2) → Picked up (crew count) → To shelter
   → Inside → status line "inside" → Close
-  → Refused → blanket → Wait until 02:00 (or +60 min) × TIME_SCALE → Re-check (2nd refusal = final)
+  → Refused → blanket → Wait until 02:00 (or +60 min; none after 04:00) × TIME_SCALE → Re-check (2nd refusal = final)
 ```
 - `TIME_SCALE` env var: 1 in real use, 1/60 in Live replay.
 - Free tier: 4,000 transitions a month. One Live replay with ~30 spots uses roughly 300–500, so **run full Live replays sparingly** and use `simulateNight` (Lambda, cached) for everything else.
@@ -506,7 +506,7 @@ C (Vinayak) left on 19 Dec. His lane is split between A and B. The frontend spec
   - the silent van is blocked until "I'm available"
   - red when no van can come
 - **Concurrency (B):** two simultaneous `acceptOffer` calls → exactly one wins and the other gets `ALREADY_TAKEN`. Two check-ins competing for the last bed → exactly one succeeds.
-- **Refusals:** re-check at 02:00 (or +60 min); a second refusal is final.
+- **Refusals:** re-check at 02:00 (or +60 min); no re-check after the 04:00 shift end (a refusal after 03:00 is final); a second refusal is final. The live lifecycle and `simulate()` use the same rule.
 - **Risk (A):** every §4 weight; NaN or missing temperature/time → error; rescore never changes `version`.
 - **Keyword fill:** a table of Hinglish phrases → the expected fields (incl. 'chota bachcha' → NOT injured, 'aurat aur bachcha' → family).
 - **Simulator:**
@@ -615,6 +615,7 @@ Read CLAUDE.md fully (v2). I am <NAME>, role B (Cloud and backend). Follow R1–
 ---
 
 ## 16. Changelog
+- **v2.3.4 (19 Dec):** refusal re-check: a first blanket refusal is re-checked at 02:00, or 60 min later when refused after 02:00, never after the 04:00 shift end (the same RECHECK_MIN / END_MIN rule /core's simulator uses); a second refusal is final; `getStatus` is `done` only once no re-check is due (§4.5, §6.5, §9).
 - **v2.3.3 (19 Dec):** two-person team: C (Vinayak) left, and his lane moved to A (`/app/replay`, `/app/report`, `/app/s/[token]`) and B (the shell, `/app/login`, `/app/desk`, `/app/van`); the frontend spec is `docs/handover-frontend-vinayak.md` (§7, §6.1); R7: the other person's approval is enough for every PR, `shared/` included (also §6.1, §8), and when the other person is away (declared, or unreachable > 2 h) the author may merge after the review chat passes the PR, with a comment, never in the last hour before code freeze (this replaces the older absence and declared-absence rules); R4, R5, R9, §8, §10–§14 updated for two people; the video is shared; §14 kickoff prompts give A and B their /app lanes.
 - **v2.3.2 (18 Dec):** merge rule tightened to 75 m + matching flags (§4.1, §9), wrong-merge target = the measured 3 in 780 groups (#23); `generateNight` returns `GeneratedNight` and `simulate()` is async and takes one (§6.3); Open-Meteo (CC BY 4.0) and OpenStreetMap (ODbL) credits (R9); wrong merges pinned at exactly 3 of 780 (8 missed) in core/test/generate.test.ts (§9); `crewCount` → `{ state, released, extraBooked, alerted }` and `splitGroup(state, spotId, groupIndex?)` (§6.3); `submitReport` returns a receipt only, the full Change goes through the IAM-only `reportChange`; `startReplay` / `stopReplay` / `getReplay` per shared/api.md, team desk accounts only (demo → `DEMO_NOT_ALLOWED`) (§6.4); demo accounts get `DEMO_SYNTHETIC_ONLY` on spot actions on non-synthetic spots (§6.4); `getStatus` returns `{ statusLine, done, updatedAt } | null` (§6.4); R7 declared absence: a teammate who says they're out is absent from that message (no 2-hour wait), the available non-author's approval is enough (`shared/` included), each such merge says so in a PR comment, and the absent teammate reviews those PRs when back; §8's merge-conflict owners line now says the same.
 - **v2.3.1 (17 Dec, 17:00):** `acceptOffer` checks status + vanId (matches the code); `risk(spot, reports, tempC, now)`; a single non-author approval is enough when only one teammate is available (R7); lockfile + integration-test note (§7 B).
