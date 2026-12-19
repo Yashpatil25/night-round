@@ -7,7 +7,7 @@ import { Hub } from 'aws-amplify/utils';
 import type { Schema } from '../../amplify/data/resource';
 import Map, { type MapPoint } from '../components/Map';
 import { whoAmI, type Who } from '../lib/session';
-import { mergeShelters, nightOf, upsert, useful } from './live';
+import { mergeShelters, nightOf, replayStopped, upsert, useful } from './live';
 
 type Spot = Schema['SpotRow']['type'];
 type Van = Schema['VanRow']['type'];
@@ -57,6 +57,7 @@ export default function Desk() {
   const [conn, setConn] = useState('Connecting');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
+  const [stopped, setStopped] = useState(false); // a stopped Live replay night: no case actions
 
   useEffect(() => { whoAmI().then(setWho); }, []);
   const isDesk = !!who?.groups.includes('desk');
@@ -73,6 +74,9 @@ export default function Desk() {
     if (c.van) setVans((p) => upsert(p, c.van!));
     if (c.shelters?.length) setShelters((p) => mergeShelters(p, c.shelters!));
     if (c.event && c.event.night === nightRef.current) addEvents([c.event]);
+    // stopReplay (or the run's 04:00 end) frees the run's busy vans; that push is the live "stopped" signal.
+    // shortcut: a stop with no busy van sends no van_freed, so the page learns it on the next load (reload, reconnect, night change).
+    if (c.event?.kind === 'van_freed' && c.event.night === nightRef.current && replayStopped(c.event.night, null)) setStopped(true);
   }, [addEvents]);
 
   // Merges by version into what is on screen, so a slow reply never undoes a newer pushed row.
@@ -80,13 +84,14 @@ export default function Desk() {
     const mine = ++seq.current;
     try {
       const m = api().models;
-      const [sp, vs, sh, ev] = await Promise.all([
+      const [sp, vs, sh, ev, run] = await Promise.all([
         // shortcut: scans the Spot table with a night filter; add a night index if nights grow past a few thousand spots.
         all<Spot>((nextToken) => m.Spot.list({ filter: { night: { eq: n } }, limit: 1000, nextToken }) as Promise<Page<Spot>>),
         all<Van>((nextToken) => m.Van.list({ nextToken }) as Promise<Page<Van>>),
         all<Shelter>((nextToken) => m.Shelter.list({ nextToken }) as Promise<Page<Shelter>>),
         // shortcut: the latest 200 events only; page back if the desk needs the whole night's log.
         m.Event.listEventByNightAndT({ night: n }, { sortDirection: 'DESC', limit: 200 }) as Promise<Page<Ev>>,
+        replayStopped(n, null) ? api().queries.getReplay() : null,
       ]);
       if (mine !== seq.current || n !== nightRef.current) return; // a newer load, or another night
       if (ev.errors?.length) throw new Error(ev.errors.map((e) => e.message).join('; '));
@@ -94,6 +99,7 @@ export default function Desk() {
       setVans((p) => vs.reduce((acc, v) => upsert(acc, v), p));
       setShelters((p) => mergeShelters(p, sh));
       addEvents(ev.data);
+      setStopped(replayStopped(n, run ? run.data?.night : n));
     } catch (e) {
       setMessage(`Could not load the night: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -105,6 +111,7 @@ export default function Desk() {
     setSpots({});
     setEvents([]);
     setMessage('');
+    setStopped(false);
     if (isDesk) load(night);
   }, [night, isDesk, load]);
 
@@ -211,6 +218,7 @@ export default function Desk() {
       <section aria-label="Cases" className="space-y-2">
         <h2 className="font-semibold">Cases, highest risk first ({spotList.filter((s) => ACTIVE.has(s.status)).length} open)</h2>
         {spotList.length === 0 && <p className="text-sm text-slate-600">No cases for night {night}.</p>}
+        {stopped && <p role="status" className="rounded bg-slate-100 px-3 py-2">Replay stopped. Its cases are read-only: the run ended them, and its vans were freed.</p>}
         {spotList.map((s) => (
           <article key={s.id} className={`rounded border bg-white p-3 text-sm ${ACTIVE.has(s.status) ? 'border-slate-300' : 'border-slate-200 opacity-60'}`}>
             <div className="flex flex-wrap items-center gap-2">
@@ -219,7 +227,8 @@ export default function Desk() {
               {s.alert !== 'none' && <span className="rounded px-1 text-white" style={{ background: alertColor(s) }}>{s.alert}</span>}
               {s.synthetic && <span className="rounded bg-slate-200 px-1">synthetic</span>}
               {s.vanId && <span>van {s.vanId}</span>}
-              {s.status === 'offered' && s.vanId && (
+              {stopped && ACTIVE.has(s.status) && <span className="ml-auto text-slate-600">replay stopped</span>}
+              {!stopped && s.status === 'offered' && s.vanId && (
                 <button className="ml-auto rounded bg-slate-900 px-2 py-1 text-white disabled:opacity-50" disabled={!!busy}
                   onClick={() => act(`Accept by phone for ${s.vanId}`, () => api().mutations.operatorAcceptByPhone({ spotId: s.id, vanId: s.vanId! }))}>
                   {s.vanId} accepted by phone
