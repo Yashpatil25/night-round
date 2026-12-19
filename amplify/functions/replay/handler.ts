@@ -9,7 +9,7 @@ import { isDemo } from '../demo';
 import { appsync, CHANGE } from '../lifecycle/handler';
 import { ingest } from '../mutations/handler';
 import { FIXED_NIGHTS } from '../simulate/contract';
-import { clockMs, NIGHT_MIN, nightStartOf, RUN_KEY, running, type ReplayRun } from './run';
+import { clockMs, isReplayNight, NIGHT_MIN, nightStartOf, RUN_KEY, running, type ReplayRun } from './run';
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const lambda = new LambdaClient({});
@@ -28,6 +28,12 @@ export const ACCEPT_AFTER_MIN = 1; // replay minutes before a crew accepts an of
 export const ARRIVE_AFTER_MIN = 10; // replay minutes from accepting to the pickup (drive to the spot)
 export const INSIDE_AFTER_MIN = 5; // replay minutes from the pickup to `inside` (drive to the shelter + handover)
 const MIN_SCALE = 1 / 120, MAX_SCALE = 1;
+
+/** startReplay while a real case is live: refused, because the start resets the vans and every shelter's counts that case uses. */
+export const REAL_CASES_ACTIVE = 'REAL_CASES_ACTIVE';
+/** A spot on a real (non-replay) night that a van or a held bed may still serve: open, offered, assigned, or picked (people on board). */
+export const liveRealCase = (s: { night?: unknown; status?: unknown }) =>
+  typeof s.night === 'string' && !isReplayNight(s.night) && ['open', 'offered', 'assigned', 'picked'].includes(s.status as string);
 
 /** Input check for startReplay; the error code, or null. */
 export function badStart(date: unknown, seed: unknown, timeScale: unknown): string | null {
@@ -198,6 +204,9 @@ export async function startReplay(a: { date?: unknown; seed?: unknown; timeScale
   // Checked before the night counter, so a refused start doesn't use up a night number. The conditional Put below is
   // still the real guard (two starts at the same moment: one gets ALREADY_RUNNING there, after taking a number).
   if (running(await getRun())) return { ok: false, code: 'ALREADY_RUNNING' };
+  // shortcut: a full Spot scan (a few hundred rows), and a report landing between this check and the reset below is not
+  // caught; a status index and a conditional reset if real use grows.
+  if ((await scan(T.spot)).some(liveRealCase)) return { ok: false, code: REAL_CASES_ACTIVE };
   const n = (await db.send(new UpdateCommand({ TableName: T.run, Key: { key: 'replay#count' }, UpdateExpression: 'ADD n :one',
     ExpressionAttributeValues: { ':one': 1 }, ReturnValues: 'UPDATED_NEW' }))).Attributes!.n as number;
   const night = `replay-${date}-s${seed}-${n}`;

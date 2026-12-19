@@ -9,7 +9,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { SFNClient } from '@aws-sdk/client-sfn';
 import { caseStep, freeVanUpdate, offerResult, runOwnsVan } from '../mutations/handler';
 import type { ReplayRun } from './run';
-import { badHumanVan, scriptFor, standIns } from './handler';
+import { badHumanVan, liveRealCase, scriptFor, standIns } from './handler';
 
 const run = (over: Partial<ReplayRun> = {}): ReplayRun => ({
   night: 'replay-2026-01-06-s7-1', date: '2026-01-06', seed: 7, timeScale: 1 / 60, reports: 53, vans: ['van-A', 'van-B', 'van-C'],
@@ -137,4 +137,11 @@ test('stopReplay frees the run\'s vans: idle, 0 on board, no spotId; never a van
   // DynamoDB rejects a name or value that is passed but unused.
   const expr = `${u.ConditionExpression} ${u.UpdateExpression}`;
   for (const k of [...Object.keys(u.ExpressionAttributeValues), ...Object.keys(u.ExpressionAttributeNames)]) assert.ok(expr.includes(k), k);
+});
+
+test('liveRealCase: startReplay refuses (REAL_CASES_ACTIVE) only for a real-night spot a van or bed may still serve', () => {
+  for (const status of ['open', 'offered', 'assigned', 'picked']) assert.equal(liveRealCase({ night: '2026-12-19', status }), true, status);
+  for (const status of ['inside', 'empty', 'declined']) assert.equal(liveRealCase({ night: '2026-12-19', status }), false, status);
+  assert.equal(liveRealCase({ night: 'replay-2026-01-06-s7-13', status: 'open' }), false, 'a replay night never blocks a start');
+  assert.equal(liveRealCase({ status: 'open' }), false, 'no night: not a case');
 });
