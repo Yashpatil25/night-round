@@ -187,6 +187,20 @@ export const schema = a.schema({
     .returns(a.ref('Change'))
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.groups(['van', 'desk'])]),
+  // The crew's real count, one number (0–20) per group in spot.groups order (shared/api.md recordPickup).
+  recordPickup: a
+    .mutation()
+    .arguments({ spotId: a.id().required(), vanId: a.id().required(), actualCounts: a.integer().required().array().required() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.groups(['van', 'desk'])]),
+  // "These are different people": the group at groupIndex, or every merged group, back to one group per report (open spots only).
+  splitGroup: a
+    .mutation()
+    .arguments({ spotId: a.id().required(), groupIndex: a.integer() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.groups(['desk'])]),
 
   // Case lifecycle step (queue | red | await_accept | remind | reassign | await_outcome), called only by the Step Functions task Lambda.
   // The real caller is the lifecycle Lambda's IAM role (schema-level allow.resource below). Amplify requires an op-level
@@ -335,7 +349,7 @@ export const schema = a.schema({
 
   onChange: a
     .subscription()
-    .for([a.ref('reportChange'), a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
+    .for([a.ref('reportChange'), a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('recordPickup'), a.ref('splitGroup'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
     .handler(a.handler.custom({ entry: './onChange.js' }))
     .authorization((allow) => [allow.groups(['desk', 'van'])]),
 }).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate']), allow.resource(mutations).to(['mutate']), allow.resource(replay).to(['mutate'])]);

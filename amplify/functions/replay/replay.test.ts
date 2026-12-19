@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateNight } from '../../../core/src/generate';
 import { FIXED_NIGHTS } from '../simulate/contract';
-import { ACCEPT_AFTER_MIN, badStart, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, replayReport, silentAt, TICK_MS } from './handler';
+import { ACCEPT_AFTER_MIN, ARRIVE_AFTER_MIN, badStart, crewCounts, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, newRecoveries, pickupAnswer, replayReport, silentAt, skipDropped, TICK_MS } from './handler';
 import { plan } from '../lifecycle/handler';
 import { archivedTempC, clockMs, NIGHT_MIN, nightStartOf, running, timeFor, timeScaleFor, type ReplayRun } from './run';
 
@@ -84,32 +84,61 @@ test('script: Van B is silent from 23:25 until it is available again at 00:10', 
   assert.equal(silentAt(script, 'van-A', at('23:30')), false);
 });
 
-test('crewMoves: accept after a minute, inside after the drive; a silent van accepts nothing but finishes its job', () => {
+test('crewMoves: accept after a minute, pick up on arrival, inside after the drive; a silent van accepts nothing but finishes its job', () => {
   const now = Date.parse('2026-01-06T18:00:00Z');
   const ago = (min: number) => new Date(now - min * 60e3).toISOString();
-  const spots = new Map([
+  const spots = new Map<string, Record<string, unknown>>([
     ['s1', { id: 's1', status: 'offered', vanId: 'van-A', offeredAt: ago(ACCEPT_AFTER_MIN) }],
     ['s2', { id: 's2', status: 'offered', vanId: 'van-B', offeredAt: ago(5) }],
-    ['s3', { id: 's3', status: 'assigned', vanId: 'van-C', acceptedAt: ago(INSIDE_AFTER_MIN) }],
+    ['s3', { id: 's3', status: 'assigned', vanId: 'van-C', acceptedAt: ago(ARRIVE_AFTER_MIN), groups: [{ count: 3 }, { count: 1 }] }],
     ['s4', { id: 's4', status: 'offered', vanId: 'van-D', offeredAt: ago(0.5) }],
-    ['s5', { id: 's5', status: 'assigned', vanId: 'van-E', acceptedAt: ago(INSIDE_AFTER_MIN - 1) }],
+    ['s5', { id: 's5', status: 'assigned', vanId: 'van-E', acceptedAt: ago(ARRIVE_AFTER_MIN - 1), groups: [{ count: 1 }] }],
+    ['s6', { id: 's6', status: 'picked', vanId: 'van-G', pickedAt: ago(INSIDE_AFTER_MIN) }],
+    ['s7', { id: 's7', status: 'picked', vanId: 'van-H', pickedAt: ago(INSIDE_AFTER_MIN - 1) }],
   ]);
   const vans = [
     { id: 'van-A', status: 'offered', spotId: 's1' }, { id: 'van-B', status: 'offered', spotId: 's2' }, { id: 'van-C', status: 'toSpot', spotId: 's3' },
     { id: 'van-D', status: 'offered', spotId: 's4' }, { id: 'van-E', status: 'toSpot', spotId: 's5' }, { id: 'van-F', status: 'idle' },
+    { id: 'van-G', status: 'toShelter', spotId: 's6' }, { id: 'van-H', status: 'toShelter', spotId: 's7' },
   ];
   assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-B'), [
     { kind: 'accept', spotId: 's1', vanId: 'van-A' },
-    { kind: 'inside', spotId: 's3', vanId: 'van-C' },
+    { kind: 'pickup', spotId: 's3', vanId: 'van-C', counts: [3, 1] }, // no truth given: the reported counts
+    { kind: 'inside', spotId: 's6', vanId: 'van-G' },
   ]);
-  assert.deepEqual(crewMoves(vans, spots, now, () => false).map((m) => m.vanId), ['van-A', 'van-B', 'van-C']);
-  assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-C').map((m) => m.vanId), ['van-A', 'van-B', 'van-C'], 'silent van-C still reports inside');
+  assert.deepEqual(crewMoves(vans, spots, now, () => false, () => [2, 1]).find((m) => m.kind === 'pickup'), { kind: 'pickup', spotId: 's3', vanId: 'van-C', counts: [2, 1] });
+  assert.deepEqual(crewMoves(vans, spots, now, () => false).map((m) => m.vanId), ['van-A', 'van-B', 'van-C', 'van-G']);
+  assert.deepEqual(crewMoves(vans, spots, now, (id) => id === 'van-C' || id === 'van-G').map((m) => m.vanId), ['van-A', 'van-B', 'van-C', 'van-G'], 'silent vans still pick up and report inside');
+});
+
+test('crewCounts: the crew finds the truth, so the scripted family of 3 is 2; each person once; unknown reports keep their count', () => {
+  const g = generateNight(7, { date: '2026-01-06' });
+  const ownerOf = new Map(g.truth.flatMap((p) => p.reportIds.map((id) => [id.split(':').pop()!, p] as const)));
+  const asReplay = (ids: string[]) => ids.map((id) => `replay-2026-01-06-s7-9:${id.split(':').pop()}`);
+  const family = g.truth.find((p) => p.scripted === 'jm-family')!;
+  assert.deepEqual([family.reportedCount, family.actualCount], [3, 2]);
+  assert.deepEqual(crewCounts([{ count: 3, reportIds: asReplay(family.reportIds) }], ownerOf), [2]);
+  const woman = g.truth.find((p) => p.scripted === 'jm-woman')!;
+  assert.equal(woman.reportIds.length, 2);
+  assert.deepEqual(crewCounts([{ count: 1, reportIds: asReplay([woman.reportIds[0]!]) }, { count: 1, reportIds: asReplay([woman.reportIds[1]!]) }], ownerOf), [1, 0],
+    'a missed merge: the same woman is found once');
+  assert.deepEqual(crewCounts([{ count: 4, reportIds: ['x:report-99999'] }], ownerOf), [4]);
 });
 
 test('crewMoves: a blocked van the script did not silence is recovered (stand-in "I\'m available"); a silenced one is not', () => {
   const vans = [{ id: 'van-A', status: 'blocked' }, { id: 'van-B', status: 'blocked' }, { id: 'van-C', status: 'idle' }];
   assert.deepEqual(crewMoves(vans, new Map(), 0, (id) => id === 'van-B'), [{ kind: 'recover', vanId: 'van-A' }]);
   assert.deepEqual(crewMoves(vans, new Map(), 0, () => true), []);
+});
+
+test('stand-in recovery notice: once per block, not every tick while "I\'m available" keeps failing; a new block gets a new one', () => {
+  const noticed = new Set<string>();
+  const blocked = [{ id: 'van-A', status: 'blocked' }, { id: 'van-B', status: 'idle' }];
+  assert.deepEqual(newRecoveries(blocked, ['van-A'], noticed), ['van-A'], 'first tick of the block: notice');
+  for (let tick = 0; tick < 5; tick++) assert.deepEqual(newRecoveries(blocked, ['van-A'], noticed), [], 'still blocked (vanAvailable failing): no repeat');
+  assert.deepEqual(newRecoveries([{ id: 'van-A', status: 'idle' }], [], noticed), [], 'recovered');
+  assert.deepEqual(newRecoveries(blocked, ['van-A'], noticed), ['van-A'], 'blocked again later: a new notice');
+  assert.deepEqual(newRecoveries([...blocked, { id: 'van-C', status: 'blocked' }], ['van-A', 'van-C'], noticed), ['van-C'], 'per van');
 });
 
 test('feeder tick: a crew sees an offer and accepts it before amber, at the fastest replay scale', () => {
@@ -126,6 +155,24 @@ test('startReplay / stopReplay: demo (judge) accounts are refused before anythin
   }
 });
 
+test('startReplay while a run is going: ALREADY_RUNNING before the night counter moves', async () => {
+  const { DynamoDBDocumentClient } = await import('@aws-sdk/lib-dynamodb');
+  const sent: string[] = [];
+  const now = Date.now(), going = { ...run, startedAt: new Date(now - 10e3).toISOString(), endsAt: new Date(now + 60e3).toISOString() };
+  const saved = DynamoDBDocumentClient.prototype.send;
+  DynamoDBDocumentClient.prototype.send = (async (c: { constructor: { name: string } }) => {
+    sent.push(c.constructor.name);
+    return c.constructor.name === 'GetCommand' ? { Item: going } : {};
+  }) as never;
+  try {
+    assert.deepEqual(await handler({ fieldName: 'startReplay', arguments: { date: '2026-01-06', seed: 7, timeScale: 1 / 120 }, identity: { sub: 't', groups: ['desk'] } }),
+      { ok: false, code: 'ALREADY_RUNNING' });
+    assert.deepEqual(sent, ['GetCommand'], 'no UpdateCommand: the counter is untouched');
+  } finally {
+    DynamoDBDocumentClient.prototype.send = saved;
+  }
+});
+
 test('feedStep: the run ends by itself at endsAt (04:00 replay time) whether or not stopReplay is called', () => {
   assert.equal(feedStep(run, run.night, real(10)), 'go');
   assert.equal(feedStep(run, run.night, real(359)), 'go');
@@ -134,4 +181,18 @@ test('feedStep: the run ends by itself at endsAt (04:00 replay time) whether or 
   assert.equal(feedStep({ ...run, stoppedAt: new Date(real(30)).toISOString() }, run.night, real(31)), 'exit', 'stopReplay already stopped the cases');
   assert.equal(feedStep(run, 'replay-2026-01-06-s7-2', real(10)), 'exit', 'a newer run replaced this one');
   assert.equal(feedStep(undefined, run.night, real(10)), 'exit');
+});
+
+test('stand-in pickup answered NOT_ASSIGNED (someone else handled the spot): dropped quietly, never sent again', () => {
+  assert.equal(pickupAnswer('OK'), 'ok');
+  assert.equal(pickupAnswer('NOT_ASSIGNED'), 'drop', 'no retry, no log line');
+  for (const code of ['BAD_COUNTS', 'NO_BED', 'CONFLICT', 'DEMO_SYNTHETIC_ONLY', undefined]) assert.equal(pickupAnswer(code), 'warn', String(code));
+  const moves = [
+    { kind: 'pickup' as const, spotId: 's1', vanId: 'van-A', counts: [2] },
+    { kind: 'pickup' as const, spotId: 's2', vanId: 'van-B', counts: [1] },
+    { kind: 'inside' as const, spotId: 's1', vanId: 'van-A' },
+    { kind: 'recover' as const, vanId: 'van-C' },
+  ];
+  assert.deepEqual(skipDropped(moves, new Set(['s1'])), moves.slice(1), "only s1's pickup is skipped; its other moves and other spots still go");
+  assert.deepEqual(skipDropped(moves, new Set()), moves);
 });

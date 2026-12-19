@@ -64,7 +64,18 @@ export function plans(before: NightState, after: NightState, offers: Offer[]): [
 
 const noticed = new Set<string>(); // nights this container already told: once each, not on every trigger
 
+/** One INFO line per run for CONFLICTs: a concurrent dispatcher run changed the spot first, which is expected (the
+ * conditional write keeps one winner) and not worth a WARN per spot. Other non-OK codes stay WARN. */
 export const handler = async () => {
+  const seen = { conflicts: 0 };
+  try {
+    await dispatchAll(seen);
+  } finally {
+    if (seen.conflicts) console.info(`dispatchSpot CONFLICT on ${seen.conflicts} spot(s): another dispatcher run changed them first (expected; one winner)`);
+  }
+};
+
+async function dispatchAll(seen: { conflicts: number }) {
   const gql = await appsync();
   // A concurrent run (the other stream) can take the same van first: then re-read and dispatch again.
   for (let round = 0; round < 3; round++) {
@@ -100,7 +111,8 @@ export const handler = async () => {
           console.error('dispatchSpot failed', spotId, JSON.stringify(e).slice(0, 500));
           continue;
         }
-        if (code !== 'OK') console.warn('dispatchSpot', spotId, code);
+        if (code === 'CONFLICT') seen.conflicts++;
+        else if (code !== 'OK') console.warn('dispatchSpot', spotId, code);
         if (code === 'CONFLICT' && plan.offer) conflict = true;
       }
       state = { vans: r.state.vans, shelters: r.state.shelters }; // vans offered for one night aren't free for the next
