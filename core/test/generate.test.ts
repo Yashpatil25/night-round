@@ -235,7 +235,7 @@ describe('each night has its own reports', () => {
   });
 });
 
-describe('wrong merges over 20 seeds (§9 target: 0)', () => {
+describe('wrong merges over 20 seeds (§4.1, §9: as few as reports allow, measured: 3 of 780)', () => {
   // Measured, not a goal. Strangers with the same description, the same flags, within 75 m of each other and
   // 30 min can't be told apart from the reports alone, so they are still merged (§4.1). Over 20 reference nights
   // that happens 3 times in 780 groups (14 before the group radius + flag match); the crew count on arrival is
