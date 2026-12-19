@@ -155,6 +155,32 @@ export function availableBy(id: Identity): string {
   return 'marked available';
 }
 
+/**
+ * The write that frees a Live replay's van when the run stops or ends: idle, nobody on board, no job, so no phone or desk
+ * shows a dead job. A van holding another night's spot (a real case) is left alone. Pure, for the test.
+ */
+export function freeVanUpdate(vanId: string, night: string, t: string) {
+  return {
+    TableName: T.van,
+    Key: { id: vanId },
+    ConditionExpression: 'attribute_exists(id) AND (attribute_not_exists(spotId) OR begins_with(spotId, :prefix))',
+    UpdateExpression: 'SET #s = :idle, onboard = :zero, version = version + :one, updatedAt = :t REMOVE spotId',
+    ExpressionAttributeNames: S,
+    ExpressionAttributeValues: { ':prefix': `${night}:`, ':idle': 'idle', ':zero': 0, ':one': 1, ':t': t },
+  };
+}
+
+/** Backend only (replay Lambda): free one of a stopped run's vans, through AppSync so onChange pushes it to /van and /desk. */
+export async function freeVan(vanId: string, night: string): Promise<Change> {
+  const van = await get(T.van, vanId);
+  if (!van) return fail('NOT_FOUND');
+  if (van.status === 'idle' && !van.onboard && van.spotId == null) return fail('ALREADY_DONE'); // nothing to free, nothing to push
+  const t = await clockNow(night);
+  const event = newEvent(night, t, 'van_freed', 'DynamoDB conditional write', `Van ${vanId} freed: the Live replay stopped, so its job ended with it.`, { vanId });
+  const r = await transact([{ Update: freeVanUpdate(vanId, night, t) }, { Put: { TableName: T.event, Item: event } }]);
+  return r === 'ok' ? changed(event, { vanId }) : fail('CONFLICT'); // CONFLICT: it holds a real case's spot now
+}
+
 export async function vanAvailable(vanId: string, by = 'crew tapped "I\'m available"'): Promise<Change> {
   // A van of the running Live replay reports on the replay's night and clock; any other on the wall-clock night.
   const run = await currentRun(db, T.counter);
@@ -786,7 +812,7 @@ type Identity = { userArn?: string; cognitoIdentityPoolId?: string | null; cogni
 // Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName), and identity is $ctx.identity.
 type AmplifyEvent = { fieldName: string; arguments: Args; identity?: Identity };
 
-const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice', 'reportChange']);
+const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice', 'reportChange', 'freeVan']);
 
 // Spot actions a demo account may take only on synthetic spots. Every new spot mutation (recordPickup, splitGroup) goes here.
 const DEMO_SPOT_ACTIONS = new Set(['acceptOffer', 'operatorAcceptByPhone', 'recordOutcome', 'recordPickup', 'splitGroup']);
@@ -826,6 +852,7 @@ export const handler = async (event: AmplifyEvent): Promise<Change | ReportRecei
     case 'splitGroup': return splitGroup(a.spotId!, a.groupIndex);
     case 'caseStep': return caseStep(a.spotId!, a.step!, a.taskToken ?? undefined);
     case 'deskNotice': return deskNotice(a.night!, a.text!);
+    case 'freeVan': return freeVan(a.vanId!, a.night!);
     case 'submitReport': return submitReport(a as Record<string, unknown>, isPublicCaller(event.identity) || isDemo(event.identity)); // demo reports are capped like public ones
     case 'reportChange': return reportChange(a.spotId!, (a as { eventId?: string }).eventId!);
     case 'getStatus': return getStatus((a as { token?: string }).token!);

@@ -5,7 +5,7 @@ import { Function as LambdaFn } from 'aws-cdk-lib/aws-lambda';
 import { StateGraph } from 'aws-cdk-lib/aws-stepfunctions';
 import { HUMAN_MIN_S, humanWaits, plan } from '../lifecycle/handler';
 import { caseLifecycleChain } from '../lifecycle/machine';
-import { offerResult } from '../mutations/handler';
+import { freeVanUpdate, offerResult } from '../mutations/handler';
 import type { ReplayRun } from './run';
 import { badHumanVan, scriptFor, standIns } from './handler';
 
@@ -66,4 +66,18 @@ test('startReplay humanVan: absent or one of the night\'s vans; that van gets no
   const script = [{ t: 'x', kind: 'vanSilent' as const, vanId: 'van-B' }, { t: 'y', kind: 'vanAvailable' as const, vanId: 'van-B' }];
   assert.equal(scriptFor(script, 'van-A').length, 2);
   assert.equal(scriptFor(script, 'van-B').length, 0);
+});
+
+test('stopReplay frees the run\'s vans: idle, 0 on board, no spotId; never a van holding another night\'s spot', () => {
+  const u = freeVanUpdate('van-A', 'replay-2026-01-06-s7-1', '2026-01-06T17:00:00.000Z');
+  assert.deepEqual(u.Key, { id: 'van-A' });
+  assert.match(u.UpdateExpression, /SET #s = :idle, onboard = :zero, version = version \+ :one, updatedAt = :t REMOVE spotId$/);
+  assert.equal(u.ExpressionAttributeValues[':idle'], 'idle');
+  assert.equal(u.ExpressionAttributeValues[':zero'], 0);
+  // Only a van with no job or a job on this run's night: a real case's spot id starts with its own night.
+  assert.equal(u.ConditionExpression, 'attribute_exists(id) AND (attribute_not_exists(spotId) OR begins_with(spotId, :prefix))');
+  assert.equal(u.ExpressionAttributeValues[':prefix'], 'replay-2026-01-06-s7-1:');
+  // DynamoDB rejects a name or value that is passed but unused.
+  const expr = `${u.ConditionExpression} ${u.UpdateExpression}`;
+  for (const k of [...Object.keys(u.ExpressionAttributeValues), ...Object.keys(u.ExpressionAttributeNames)]) assert.ok(expr.includes(k), k);
 });

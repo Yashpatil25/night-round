@@ -230,6 +230,13 @@ export const schema = a.schema({
     .handler(a.handler.function(mutations))
     .authorization((allow) => [allow.group('step-functions-only')]),
 
+  // Not for the app: the replay Lambda frees each of a stopped run's vans, so onChange pushes the idle van to /van and /desk.
+  freeVan: a
+    .mutation()
+    .arguments({ vanId: a.id().required(), night: a.string().required() })
+    .returns(a.ref('Change'))
+    .handler(a.handler.function(mutations))
+    .authorization((allow) => [allow.group('step-functions-only')]),
   deskNotice: a
     .mutation()
     .arguments({ night: a.string().required(), text: a.string().required() })
@@ -350,7 +357,7 @@ export const schema = a.schema({
 
   onChange: a
     .subscription()
-    .for([a.ref('reportChange'), a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('recordPickup'), a.ref('splitGroup'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice')])
+    .for([a.ref('reportChange'), a.ref('acceptOffer'), a.ref('operatorAcceptByPhone'), a.ref('vanAvailable'), a.ref('recordOutcome'), a.ref('recordPickup'), a.ref('splitGroup'), a.ref('caseStep'), a.ref('dispatchSpot'), a.ref('deskNotice'), a.ref('freeVan')])
     .handler(a.handler.custom({ entry: './onChange.js' }))
     .authorization((allow) => [allow.groups(['desk', 'van'])]),
 }).authorization((allow) => [allow.resource(lifecycle).to(['mutate']), allow.resource(dispatch).to(['mutate']), allow.resource(mutations).to(['mutate']), allow.resource(replay).to(['mutate'])]);

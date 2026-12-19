@@ -152,6 +152,14 @@ async function scan(table: string, filter?: { expr: string; values: Item }): Pro
   return out;
 }
 
+const FREE_VAN = `mutation F($vanId: ID!, $night: String!) { freeVan(vanId: $vanId, night: $night) { ${CHANGE} } }`;
+/** Free the run's vans (idle, 0 on board, no spotId) through AppSync, so no phone or desk shows a dead job after a stop. */
+async function freeVans(run: ReplayRun): Promise<void> {
+  const gql = await appsync();
+  await Promise.all(run.vans.map((vanId) => gql.graphql({ query: FREE_VAN, variables: { vanId, night: run.night } })
+    .catch((x) => console.warn('freeVan', vanId, JSON.stringify(x).slice(0, 300)))));
+}
+
 /** Stop the run's open case executions (its spots' lifecycles). */
 async function stopExecutions(night: string): Promise<number> {
   let stopped = 0, nextToken: string | undefined;
@@ -218,6 +226,7 @@ export async function stopReplay(): Promise<RunResult> {
   await db.send(new UpdateCommand({ TableName: T.run, Key: { key: RUN_KEY }, UpdateExpression: 'SET stoppedAt = :t',
     ConditionExpression: 'night = :n', ExpressionAttributeValues: { ':t': stoppedAt, ':n': run.night } }));
   await stopExecutions(run.night);
+  await freeVans(run); // after the cases stop, so no lifecycle step re-offers a freed van
   return { ok: true, code: 'OK', ...run, stoppedAt };
 }
 
@@ -252,7 +261,7 @@ export async function feed(night: string): Promise<void> {
     run = await getRun();
     const step = feedStep(run, night, Date.now());
     if (step === 'exit') return;
-    if (step === 'end') { await stopExecutions(night); return; }
+    if (step === 'end') { await stopExecutions(night); await freeVans(run!); return; }
     const ms = clockMs(run!, Date.now());
 
     const from = [sent, scriptSent];
