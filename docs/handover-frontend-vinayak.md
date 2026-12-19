@@ -1,12 +1,13 @@
 # Frontend handover from Vinayak (role C), 18 Dec 2026
 
-For whoever builds `/app` next. I'm out sick. This lists only what I did that **you don't have** and **will need**.
+Lightly edited by Yash for publication.
+
+For whoever builds `/app` next. I've left the team. This lists only what I did that **you don't have** and **will need**.
 
 ## 1. My code is not on GitHub
 - I built `/replay` (finished), `/login` and `/desk` (built, not yet tested signed in), about 1,000 lines in `/app`.
 - **I never pushed it.** It's on local branches `c/replay` and `c/desk` on my laptop.
 - main's `/app` has only the starter `layout.tsx` and `page.tsx`, so you are starting from scratch.
-- If you'd rather reuse it than rebuild, message me and I'll push it as PRs (both branches merge cleanly onto main).
 
 ## 2. What I learned about the backend (not obvious from `shared/api.md`)
 These cost me time. Each one is a bug if you miss it.

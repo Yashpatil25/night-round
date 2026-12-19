@@ -85,7 +85,7 @@ Timestamped lines, newest at the bottom (IST). Format: `HH:MM what happened → 
     - The public submitReport cap (30 per IST day) is shared by all API-key callers.
     - Headline metric still needs a team call.
   - **Cleanup:** `git worktree remove` the `nr-claude` worktree (#25 merged); delete local branches `local/yashdev-22-24-29`, `local/yashdev-main-29` and `local/yashdev-voice-pickup`; keep the `night-round-review` worktree.
-- 11:36 Team change: **Vinayak (C) is out sick and drops out.** His `/app` work (`c/replay`, `c/desk`) was never pushed, so every screen is built from scratch, with his handover as the spec: `docs/handover-frontend-vinayak.md` (§2 = backend rules for /desk and /van, §3 = open bugs). New ownership (never edit the other person's app folders):
+- 11:36 Team change: **Vinayak (C) left the team on 19 Dec.** His `/app` work (`c/replay`, `c/desk`) was never pushed, so every screen is built from scratch, with his handover as the spec: `docs/handover-frontend-vinayak.md` (§2 = backend rules for /desk and /van, §3 = open bugs). New ownership (never edit the other person's app folders):
 
   | Who | Builds |
   |---|---|
