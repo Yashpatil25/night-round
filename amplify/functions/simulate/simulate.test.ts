@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Metrics, Shelter } from '../../../shared/types';
 import { cacheKey, checkEdits, FIXED_NIGHTS, SEEDS, shelterHash, type Simulator } from './contract';
-import { callerOf, DAILY_LIMIT, istDay, makeHandler, PUBLIC_RUNS_PER_DAY, summarise, type Cache, type Cached } from './handler';
+import { callerOf, DAILY_LIMIT, DUSIB_ID, istDay, makeHandler, PUBLIC_RUNS_PER_DAY, summarise, type Cache, type Cached } from './handler';
 import realShelters from '../../../data/shelters.json';
 import { coreSimulator } from './engine';
 
@@ -250,4 +250,17 @@ test('summarise: no rounding', () => {
     wastedTrips: 0, stillOutside4am: 0, underCountsFixed: 0, wrongMerges: 0, escalations: 0 });
   const s = summarise([{ seed: 1, nr: m(1), base: m(0) }, { seed: 2, nr: m(2), base: m(0) }]);
   assert.equal(s.find((x) => x.metric === 'avgWaitHighRiskMin')!.nrMean, (1 / 3 + 2 / 3) / 2);
+});
+
+test('replays use only DUSIB shelters (NS codes): a test row never changes the cache key or reaches the engine', async () => {
+  const real = realShelters as Shelter[]; // the real engine on the real shelters, so 'same replay' compares a real night
+  const withTest = [...real, shelter('SF-1797593922026-S', { name: 'Ladder test shelter (synthetic)' }), shelter('TEST-1-DH')];
+  const { h, store } = setup(coreSimulator, withTest);
+  const r: any = await h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr' }, identity: DESK });
+  assert.deepEqual([...store.keys()], [cacheKey(r.engine, shelterHash(real), '2026-01-06', 1, 'nr', [])], 'same key as with the real shelters alone');
+  const again: any = await setup(coreSimulator, real).h({ fieldName: 'simulateNight', arguments: { date: '2026-01-06', seed: 1, strategy: 'nr' }, identity: DESK });
+  assert.ok(r.timeline.events.length > 0, 'a real night, not an empty fake one');
+  assert.deepEqual(again.timeline, r.timeline, 'same replay');
+  for (const id of ['NS1', 'NS0113']) assert.ok(DUSIB_ID.test(id), id);
+  for (const id of ['SF-1-S', 'TEST-1-DH', 'ns113', 'NS', 'NS113x', 'xNS113']) assert.ok(!DUSIB_ID.test(id), id);
 });
