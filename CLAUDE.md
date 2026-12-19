@@ -1,4 +1,4 @@
-# Night Round: Team Context (Winter Hacks 2026) · v2.3.2, 18 Dec
+# Night Round: Team Context (Winter Hacks 2026) · v2.3.3, 19 Dec
 
 The single source of truth for the **whole team and every team member's AI coding assistant**.
 It lives in the repo root as `CLAUDE.md`. Read ALL of it before doing anything. If you're an AI assistant, follow every rule in §0 (R1–R9) strictly.
@@ -35,8 +35,8 @@ It lives in the repo root as `CLAUDE.md`. Read ALL of it before doing anything. 
 - **Accepted C: exceptions. Don't report these again; only report anything NEW on C::** `C:\Users\hp\.aws\cli\cache\session.db`, `C:\Users\hp\.cdk\cache\fingerprints\`, `C:\Users\hp\AppData\Roaming\amplify\Config\`. Git is installed at `C:\Program Files\Git` (pre-existing, fine).
 - Teammates: use your own machines however you like.
 
-### R4. No AI in the GitHub contributor list (ALL THREE people, ALL their AI assistants, EVERY commit and PR)
-The repo's contributors must be **only Yash, B and C**. GitHub builds that list from commit authors and `Co-authored-by` lines, so:
+### R4. No AI in the GitHub contributor list (BOTH people, ALL their AI assistants, EVERY commit and PR)
+The repo's contributors must be **only Yash and Vedansh**. GitHub builds that list from commit authors and `Co-authored-by` lines, so:
 - **Never** add a `Co-Authored-By:` line for Claude or any AI to a commit message. **Never** write "Generated with Claude Code" (or similar) in commits, PR titles or descriptions, or the README.
 - **Never** make a commit whose author or committer is an AI (e.g. `Claude <noreply@anthropic.com>`). Don't install AI GitHub apps or bots on this repo.
 - `.claude/settings.json` in the repo root contains `{"includeCoAuthoredBy": false}`. If your Claude Code version uses the `attribution` setting instead, set its commit and pr values to empty strings. **This file exists before the first commit**, and every person's Claude Code uses it.
@@ -50,13 +50,13 @@ The repo's contributors must be **only Yash, B and C**. GitHub builds that list 
   ```
 - **When merging PRs on GitHub, use "Create a merge commit" or "Rebase"** and check the message before confirming. Never leave AI co-author trailers in a squash message.
 - Each person commits under **their own** GitHub name and email (`git config user.name` / `user.email`).
-- **Check after every push:** `git log --format='%an <%ae>%n%b' -10` shows only the three of you and no AI trailers. Check the repo's Contributors page on GitHub at each checkpoint.
+- **Check after every push:** `git log --format='%an <%ae>%n%b' -10` shows only the two of you and no AI trailers. Check the repo's Contributors page on GitHub at each checkpoint.
 - This is NOT hiding AI use. The **writeup must list the AI tools used** (Claude Code, and any others). That's required by the hackathon rules.
 
 ### R5. AWS access and accounts
 - **Yash's AWS account (894574092396) is the PRODUCTION account.** Free plan, **locked to `ap-southeast-2` (Sydney)**. Only Yash deploys to it.
 - **Never share Yash's AWS sign-in, MFA, or credentials.** No access keys get created in Yash's account.
-- **This team (17 Dec): all AWS runs on Yash's account (he is role B).** A (Vedansh) needs no AWS: `/core` runs in Lambda on Yash's account after merge. C (Vinayak) connects through the **`amplify_outputs.json` Yash sends him privately**. It holds endpoint URLs, Cognito IDs and a public API key, no passwords. **Never commit it** (it's gitignored). Credits can't be transferred between accounts.
+- **This team (two people since 19 Dec): all AWS runs on Yash's account (he is role B).** A (Vedansh) needs no AWS: `/core` runs in Lambda on Yash's account after merge. For the screens, A connects through the **`amplify_outputs.json` Yash sends him privately**. It holds endpoint URLs, Cognito IDs and a public API key, no passwords. **Never commit it** (it's gitignored). Credits can't be transferred between accounts.
 - Yash's dev sandbox is `yashdev` (a separate stack from production).
 - **Yash's CLI sign-in:** `aws login` (browser → Builder ID with Google → choose "New Project" → MFA). `npx ampx ...` reads the login profile directly, and the SDK refreshes the 15-minute token by itself (tested Dec 16). If the CLI says credentials expired, run `aws login` again.
 - If a teammate ever needs their own sandbox later: a new account needs the same sign-up as Yash's (payment method, Aadhaar KYC via DigiLocker, phone, MFA), is Sydney-only with Bedrock blocked, and R1/R2 apply to it.
@@ -66,7 +66,7 @@ The repo's contributors must be **only Yash, B and C**. GitHub builds that list 
 
 ### R7. Team discipline
 - **Stay in your lane.** Each person owns the folders in §8. Changes to another person's folder go through a PR they approve.
-- **`shared/` (types and API contract) changes need a PR approved by all three.** Never change a shared type silently.
+- **Two-person team (since 19 Dec): the other person's approval is enough for every PR, `shared/` (types and API contract) included.** Never change a shared type silently.
 - **`main` must always build and deploy.** Merge small and often, at least every few hours.
 - **Absence rule:** if a teammate is unreachable for more than 2 hours, PRs that need their approval may merge with the other two approving (the author can't count as one). The absent teammate reviews every such PR when back; any objection becomes a follow-up PR, not a revert. If only one non-author teammate is available, their single approval is enough.
 - **Declared absence:** a teammate who says they're out (sick, asleep, travelling) counts as absent from that message until they say they're back, with no 2-hour wait. While they're absent, the available non-author's approval is enough, `shared/` included. Each PR merged this way says so in a comment ("Merged under R7 absence rule: <name> out; reviews on return"), and the absent teammate reviews those PRs when back.
@@ -104,7 +104,7 @@ The rules: the project **has to use AWS**, and **the demo video has to show it**
   - a **public** GitHub repo
   - a **YouTube** video **under 3:00** (aim for 2:55), public or unlisted, **checked in a signed-out browser**
   - a short writeup covering **the problem, the build, and where AWS fits**
-- **Named submitter:** Yash submits. The other two check the form before it's sent.
+- **Named submitter:** Yash submits. Vedansh checks the form before it's sent.
 - **Judges score only what's submitted.** Every feature we mention must **appear in the video**. Anything only in the writeup or README doesn't count.
 - **Conduct:** follow the WeMakeDevs Code of Conduct in every channel.
 - **Deployment:** live or local are judged the same, but we deploy (R8). Keep the app up until results are announced, within R1/R2.
@@ -358,15 +358,17 @@ A teammate built a single-file browser prototype of the replay and comparison: h
 /package.json, package-lock.json, tsconfig.json, next.config.*, amplify/backend.ts   (B)  root setup
 /.claude/settings.json     (all)  R4
 /.githooks/commit-msg      (all)  R4
-/shared/types.ts           (all)  domain types: changes need ALL THREE approvals
+/shared/types.ts           (all)  domain types: changes need the other person's approval
 /shared/api.md             (all)  queries, mutations, events
 /core/                     (A)    pure TypeScript, no AWS SDK inside (B wraps it in Lambda for production; local runs are for dev/tests only): keyword fill, merging, risk, bed holds, dispatcher + baseline, escalation clock, simulator, generator, metrics, travel-time interface + straight-line fallback
 /core/test/                (A)    unit and property tests
 /core/fixtures/            (A)    reference nights + JSON snapshots for the UI
-/data/                     (C→A)  shelters.json, SOURCES.md, replay night config
+/data/                     (A)    shelters.json, SOURCES.md, replay night config
 /amplify/                  (B)    auth, data schema, functions (wrapping /core), Step Functions, Location, Polly, EventBridge, tags and retention
-/app/                      (C)    /replay (public), /desk, /van/[id], /s/[token], /report
-/docs/                     (C+A)  architecture diagram, screenshots, NOTES.md, writeup, article drafts
+/app/replay/, /app/report/, /app/s/[token]/   (A)   public screens
+/app/login/, /app/desk/, /app/van/            (B)   signed-in screens
+/app/layout.tsx, /app/components/             (B)   shell: nav, Amplify config, shared map, footer credits
+/docs/                     (A+B)  architecture diagram, screenshots, NOTES.md, writeup, article drafts
 ```
 
 ### 6.2 Core types (`shared/types.ts`, starting point)
@@ -446,39 +448,41 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
 
 ---
 
-## 7. Roles: A = Vedansh, B = Yash, C = Vinayak (see §11)
+## 7. Roles: A = Vedansh, B = Yash (see §11)
+
+C (Vinayak) left on 19 Dec. His lane is split between A and B. The frontend spec is `docs/handover-frontend-vinayak.md` (§2 for `/desk` and `/van`).
 
 **Yash** owns the GitHub repo and the **production AWS account**: he makes the first commit (§8), **merges every PR**, and runs every production deploy (R5). As role B he develops in his `yashdev` sandbox under R1/R2.
 
 ### A. Engine and story
-- **Owns** `/core` + tests + the simulator + metrics + the `data/` pipeline (after C's first collection).
+- **Owns** `/core` + tests + the simulator + metrics + the `data/` pipeline.
+- **Screens (from 19 Dec):** `/app/replay` (public, one click, plays back the `simulateNight` Lambda result; the "How this runs on AWS" panel; UX from the prototype), `/app/report` and `/app/s/[token]`.
 - **Deliverables:** port the prototype's rules (§4) into `/core`: keyword fill, spot/group merging with crew-count correction, risk, bed holds, dispatcher + baseline, escalation clock, refusal re-checks, seeded generator (with the scripted moments), `simulate()` + metrics over many seeds, the tests (§9), and the final README/writeup/article text.
 - **Also:** final call on scope (§10), and reviewing PRs (Yash merges).
 
 ### B. Cloud and backend
 - **Owns** `/amplify`: data schema, functions wrapping `/core`, conditional-write mutations (`acceptOffer` single winner, bed counts), the Step Functions lifecycle with the **escalation ladder** (§4.4, §6.5) + `TIME_SCALE`, van blocking / "I'm available" / operator phone-accept, **the `simulateNight` + `compareNights` Lambdas**, **Amplify Hosting (R8)**, the `docs/aws-proof/` screenshots, Location adapter + cache, Polly + S3 cache, EventBridge Tonight refresh, Cognito demo accounts, tags and retention.
 - **Also:** **R1/R2 cost guard for the team**, a fresh-clone "judge test" at each checkpoint, and the console screenshots and clips showing AWS for the video.
+- **Screens (from 19 Dec):** the app shell (layout, nav, Amplify config, the shared Leaflet + OSM map, footer credits), `/app/login`, `/app/desk` (Live, amber/red alerts, "These are different people" button, estimated-beds labels) and `/app/van` (mobile, Polly audio, crew count).
 - Yash holds this role: develops in the `yashdev` sandbox; production is the same account, as a separate stack.
 - **Lockfile:** regenerate with npm 10.9.2; if package.json has overrides, keep them, or npm ci (and Amplify Hosting) fails. Integration tests (INTEGRATION=1) run ONLY against the yashdev sandbox outputs, never production.
 
-### C. Frontend, data collection and video
-- **First:** shelter data (§5): codes, capacities, types, coordinates, SOURCES.md. **(Thu 17 Dec: Vinayak is away until Fri morning, so Vedansh builds `data/shelters.json` + `SOURCES.md` tonight, and Vinayak takes over all screens from Fri morning.)**
-- **Owns** `/app`: **`/replay` first** (public, one click, plays back the `simulateNight` Lambda result; the "How this runs on AWS" panel; UX from the prototype: "what just happened" panel, pause at key moments, add report, silence a van, compare tab), then `/desk` (Live, amber/red alerts, "These are different people" button, estimated-beds labels), `/van/[id]` (mobile, Polly audio, crew count), the `/s/[token]` status line and `/report`. Builds against `/core` directly and fixtures until B's API is ready.
-- **Also:** design and accessibility, the architecture diagram, the **demo video** (edit + voiceover), screenshots, and the visual parts of the Builder Center article.
+### Shared (C's lane until 19 Dec)
+- **Both:** the **demo video** (edit + voiceover), screenshots, the architecture diagram and the visual parts of the Builder Center article. Design and accessibility: each person in their own screens.
 
 ---
 
 ## 8. How we work
 
-- **Git:** the repo is owned by Yash (public at submission). Teammates are collaborators. Branches: `a/*`, `b/*`, `c/*`. Short PRs into `main`, merged at least every few hours. `main` always builds. R4 holds on every commit.
+- **Git:** the repo is owned by Yash (public at submission). Teammates are collaborators. Branches: `a/*`, `b/*`. Short PRs into `main`, merged at least every few hours. `main` always builds. R4 holds on every commit.
 - **First commit (Yash):** this `CLAUDE.md` + `.claude/settings.json` + `.githooks/commit-msg` (R4) + `shared/types.ts` (§6.2) + an empty folder skeleton + `.gitignore` (`amplify_outputs.json`, `.amplify/`, `node_modules/`, `.env*`).
 - **Every person, right after cloning:** `git config core.hooksPath .githooks`, then set your own `git config user.name` / `user.email`.
-- **Merge-conflict owners:** `CLAUDE.md` → Yash only · `shared/` → PR approved by all three (or the available non-author's approval under the absence rule, R7) · root setup files → B (anyone needing a dependency asks for a tiny PR) · **on a lockfile conflict, take `main`'s version and re-run `npm install`; never hand-merge it.**
+- **Merge-conflict owners:** `CLAUDE.md` → Yash only · `shared/` → PR approved by the other person (R7) · root setup files → B (anyone needing a dependency asks for a tiny PR) · **on a lockfile conflict, take `main`'s version and re-run `npm install`; never hand-merge it.**
 - **Stay in sync:** `git pull --rebase origin main` every few hours and before every PR. Keep PRs small (under ~300 lines). Yash merges with **"Create a merge commit"**, never Squash (R4).
 - **No secrets in the repo.** Nothing needs an API key (no Bedrock, and Open-Meteo is keyless).
 - **Every AI assistant** reads this file first, stays in its owner's folders, asks before touching `shared/`, and follows R1–R9.
 - **Problem log:** everyone adds timestamped lines **in IST, in time order,** to `docs/NOTES.md` ("14:20 Location matrix throttled → added cache"). It becomes the video script and the article's "what broke" section.
-- **Sleep in shifts.** Never all three exhausted at the same time on Saturday night.
+- **Sleep in shifts.** Never both exhausted at the same time on Saturday night.
 
 ---
 
@@ -516,7 +520,7 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
 
 ## 10. Plan and cut list
 
-### Checkpoints (all three, 10 minutes each)
+### Checkpoints (both, 10 minutes each)
 | When (IST) | What must be true |
 |---|---|
 | **Thu 2 PM** | Everyone checked in + team formed on the site · repo created with the first commit (§8) · `shared/types.ts` agreed · B's sandbox deploys · C has shelter data underway |
@@ -530,19 +534,19 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
 ### Priorities
 | Pri | Item | Owner |
 |---|---|---|
-| **P0** | Shelter data (real, sourced) + generator with scripted moments + keyword fill + merging + crew count + risk + bed holds + dispatcher + baseline + escalation clock + simulator + tests | A (+C data) |
-| **P0** | `/replay` (public, one click, **calls the `simulateNight` Lambda**, "what just happened", compare tab, "How this runs on AWS" panel) | C (+A, B) |
+| **P0** | Shelter data (real, sourced) + generator with scripted moments + keyword fill + merging + crew count + risk + bed holds + dispatcher + baseline + escalation clock + simulator + tests | A |
+| **P0** | `/replay` (public, one click, **calls the `simulateNight` Lambda**, "what just happened", compare tab, "How this runs on AWS" panel) | A (+B) |
 | **P0** | **Amplify Hosting live on Yash's account** + data schema + **`simulateNight`/`compareNights` Lambdas** + `acceptOffer` single-winner + bed conditional writes + Step Functions lifecycle with the escalation ladder + `TIME_SCALE` | B |
-| **P0** | `/desk` Live mode (map, queue with risk breakdown, amber/red, vans, estimated-bed bars, event log) | C (+B) |
-| **P1** | Metrics over 20 seeds + the comparison table for the video/README | A + C |
-| **P1** | `/van/[id]` + crew count + refusal → re-check + "I'm available" + operator phone-accept | C + B |
+| **P0** | `/desk` Live mode (map, queue with risk breakdown, amber/red, vans, estimated-bed bars, event log) | B |
+| **P1** | Metrics over 20 seeds + the comparison table for the video/README | A |
+| **P1** | `/van/[id]` + crew count + refusal → re-check + "I'm available" + operator phone-accept | B |
 | **P1** | Amazon Location matrix + cache in production | B |
-| **P1** | `docs/aws-proof/` screenshots of every service running on production + the "Where AWS fits" README section + the architecture diagram | B + C |
-| **P2** | Polly Hindi voice for new jobs (cached) | B + C |
-| **P2** | `/s/[token]` status line + `/report` with keyword fill | C + B |
+| **P1** | `docs/aws-proof/` screenshots of every service running on production + the "Where AWS fits" README section + the architecture diagram | B |
+| **P2** | Polly Hindi voice for new jobs (cached) | B |
+| **P2** | `/s/[token]` status line + `/report` with keyword fill | A (+B) |
 | **P2** | Tonight mode (daily real occupancy + forecast) + EventBridge tested | B + A |
 | **P2** | After-accept watchdogs (ETA + 15 min, not inside after 30 min) | B |
-| **P3** | Batching / local search in the dispatcher (only if P0–P1 are done) · polish · accessibility | A · C |
+| **P3** | Batching / local search in the dispatcher (only if P0–P1 are done) · polish · accessibility | A · both |
 
 No new features beyond this list. Depth and polish beat breadth.
 
@@ -553,13 +557,13 @@ No new features beyond this list. Depth and polish beat breadth.
 |---|---|---|---|---|---|
 | A | Vedansh Vaidya | VV5456 | ? (confirm) | ? (confirm) | none needed |
 | B | Yash Patil | Yashpatil25 | 2027 | ✅ | Yash's account (sandbox `yashdev` + production) |
-| C | Vinayak | ? (fill in) | ? (confirm) | ? (confirm) | none: Yash's backend via a privately sent `amplify_outputs.json` |
+| C | Vinayak | n/a | n/a | n/a | left the team on 19 Dec; his lane is split between A and B (§7) |
 
 Fixed: **Yash Patil** (GitHub `Yashpatil25`, grad 2027) owns the repo and the production AWS account `894574092396`, whatever role he takes.
 
 ---
 
-## 12. Demo video (≤ 2:55; C edits, all review)
+## 12. Demo video (≤ 2:55; both make it and review it)
 1. **0:00–0:15:** "In 56 days last winter, an NGO counted 474 homeless deaths in Delhi; the NHRC took it up." Then: 11:40 PM, 3°C, the night desk, 15 rescue teams for the whole city.
 2. **0:15–1:45:** The replayed night at 60×:
    - A repeat report is counted once, and a different person at the same spot adds up.
@@ -573,7 +577,7 @@ Fixed: **Yash Patil** (GitHub `Yashpatil25`, grad 2027) owns the repo and the pr
 4. **2:15–2:45 (R8: at least 30 s of AWS on screen):** the architecture diagram, then the console: the Amplify app, **a Step Functions execution graph showing the escalation**, DynamoDB items changing, a `simulateNight` Lambda log, a Location route, a Polly clip. Then the dignity rules.
 5. **2:45–2:55:** Who it's for (DUSIB night desk, NGO rescue teams), what's real (shelters, temperatures) and what's synthetic (reports). Live link.
 
-## 13. README / writeup / Builder Center article (A writes, C designs)
+## 13. README / writeup / Builder Center article (A writes, B reviews)
 The problem with sources → the person and the moment → the architecture diagram → **design decisions and trade-offs** (why no AI decides, why Step Functions + task tokens, why conditional writes, why straight-line fallback + cache) → the dispatcher algorithm + risk formula → results table (real output) → dignity rules → limits and honesty (synthetic reports, beds are estimates from DUSIB's last nightly report, travel-time approximations, shelter types and coordinates inferred by us, the 474 is an NGO count, the baseline's 30-min assumption, not a medical tool) → credit to the prototype → how to run it (sandbox + demo accounts) → **AI tools used** → team.
 
 ---
@@ -587,7 +591,7 @@ Read CLAUDE.md fully and follow R1–R9. Make the FIRST COMMIT per §8: CLAUDE.m
 
 **Role A (Engine and story):**
 ```
-Read CLAUDE.md fully (v2). I am <NAME>, role A (Engine and story). Follow R1–R9, and especially R4: no AI co-author lines or "Generated with" text in any commit or PR. First run `git config core.hooksPath .githooks` and check my git user.name/email. Work only in /core, /data and /docs on branches a/*. Port the rules in §4 (the prototype linked there is the reference) into pure TypeScript with no AWS SDK inside (B runs it in Lambda for production, per R8), with the tests from §9 alongside each piece, in this order: types from shared/types.ts → keyword fill → spot/group merging + crew-count correction → risk → bed holds with FITS → dispatcher (risk-first, holds before offers) + baseline → escalation clock + refusal re-checks → seeded generator with the scripted moments (§5) → simulate() + metrics over 20 seeds. Straight-line travel times only. Export fixtures to /core/fixtures for C. Respect the SCOPE RULE in §4.3. Show me the plan for each step before writing code. Propose any shared/ change as a PR for all three to approve.
+Read CLAUDE.md fully (v2). I am <NAME>, role A (Engine and story). Follow R1–R9, and especially R4: no AI co-author lines or "Generated with" text in any commit or PR. First run `git config core.hooksPath .githooks` and check my git user.name/email. Work only in /core, /data and /docs on branches a/*. Port the rules in §4 (the prototype linked there is the reference) into pure TypeScript with no AWS SDK inside (B runs it in Lambda for production, per R8), with the tests from §9 alongside each piece, in this order: types from shared/types.ts → keyword fill → spot/group merging + crew-count correction → risk → bed holds with FITS → dispatcher (risk-first, holds before offers) + baseline → escalation clock + refusal re-checks → seeded generator with the scripted moments (§5) → simulate() + metrics over 20 seeds. Straight-line travel times only. Export fixtures to /core/fixtures for the screens. Respect the SCOPE RULE in §4.3. Show me the plan for each step before writing code. Propose any shared/ change as a PR for the other person to approve.
 ```
 
 **Role B (Cloud and backend):**
@@ -595,10 +599,7 @@ Read CLAUDE.md fully (v2). I am <NAME>, role A (Engine and story). Follow R1–R
 Read CLAUDE.md fully (v2). I am <NAME>, role B (Cloud and backend). Follow R1–R9, and especially R1 (list resources + costs and WAIT for my OK before every deploy) and R4 (no AI co-author or "Generated with" text in commits or PRs). First run `git config core.hooksPath .githooks` and check my git user.name/email. Use ONLY my own AWS account in ap-southeast-2 (for this team, B is Yash, so that is his account: sandbox `yashdev`, production separate). Work only in /amplify on branches b/*. Build in order: Amplify Gen 2 scaffold with tags + 1-day log retention → data schema matching shared/types.ts → mutations from §6.4 with conditional writes (acceptOffer has exactly one winner, ALREADY_TAKEN for the loser; bed counts never exceed capacity) + concurrency tests → Step Functions lifecycle with the escalation ladder (§4 item 4, §6.5) and TIME_SCALE → van blocking / "I'm available" / operator phone-accept → Lambdas wrapping /core, including simulateNight/compareNights with a DynamoDB result cache → Amplify Hosting on Yash's account (Yash deploys). R8 is a hard rule: every user path must run on AWS, and you keep docs/aws-proof/ screenshots of each service running on production. Straight-line travel times until P1, then Location with a cache. Test EventBridge on my account and report. Run the R2 credit check at the start and end of every session. Propose any shared/ change as a PR.
 ```
 
-**Role C (Frontend, data and video):**
-```
-Read CLAUDE.md fully (v2). I am <NAME>, role C (Frontend, data and video). Follow R1–R9, and especially R4: no AI co-author lines or "Generated with" text in any commit or PR. First run `git config core.hooksPath .githooks` and check my git user.name/email. FIRST, by about 1 PM: build data/shelters.json and data/SOURCES.md from delhishelterboard.in per §5. Fetch politely (a few requests, no hammering), record each shelter's NS code, name, capacity, last nightly occupancy + date, type from the name (typeSource) and coordinates (coordSource). Find real women's/family shelters nearest the district; label any stand-ins "demo". Then work only in /app on branches c/*: build /replay FIRST (public, no login, one click "Replay a real night" that calls the simulateNight Lambda via AppSync and plays back the result; use local /core only as a dev stand-in until B's API is ready; include the "How this runs on AWS" panel per R8; use the prototype linked in §4 as the UX reference), then /desk (Live), /van/[id], /s/[token] and /report. Free beds are always labelled "estimated from DUSIB's last nightly report". Mobile-first and accessible. Keep docs/NOTES.md updated for the video. Propose any shared/ change as a PR.
-```
+**Role C:** retired on 19 Dec (the team is two people). Its screens moved to A and B (§7).
 
 ---
 
@@ -616,6 +617,7 @@ Read CLAUDE.md fully (v2). I am <NAME>, role C (Frontend, data and video). Follo
 ---
 
 ## 16. Changelog
+- **v2.3.3 (19 Dec):** two-person team: C (Vinayak) left, and his lane moved to A (`/app/replay`, `/app/report`, `/app/s/[token]`) and B (the shell, `/app/login`, `/app/desk`, `/app/van`); the frontend spec is `docs/handover-frontend-vinayak.md` (§7, §6.1); R7: the other person's approval is enough for every PR, `shared/` included (also §6.1, §8); R4, R5, R9, §8, §10–§14 updated for two people; the video is shared.
 - **v2.3.2 (18 Dec):** merge rule tightened to 75 m + matching flags (§4.1, §9), wrong-merge target = the measured 3 in 780 groups (#23); `generateNight` returns `GeneratedNight` and `simulate()` is async and takes one (§6.3); Open-Meteo (CC BY 4.0) and OpenStreetMap (ODbL) credits (R9); wrong merges pinned at exactly 3 of 780 (8 missed) in core/test/generate.test.ts (§9); `crewCount` → `{ state, released, extraBooked, alerted }` and `splitGroup(state, spotId, groupIndex?)` (§6.3); `submitReport` returns a receipt only, the full Change goes through the IAM-only `reportChange`; `startReplay` / `stopReplay` / `getReplay` per shared/api.md, team desk accounts only (demo → `DEMO_NOT_ALLOWED`) (§6.4); demo accounts get `DEMO_SYNTHETIC_ONLY` on spot actions on non-synthetic spots (§6.4); `getStatus` returns `{ statusLine, done, updatedAt } | null` (§6.4); R7 declared absence: a teammate who says they're out is absent from that message (no 2-hour wait), the available non-author's approval is enough (`shared/` included), each such merge says so in a PR comment, and the absent teammate reviews those PRs when back; §8's merge-conflict owners line now says the same.
 - **v2.3.1 (17 Dec, 17:00):** `acceptOffer` checks status + vanId (matches the code); `risk(spot, reports, tempC, now)`; a single non-author approval is enough when only one teammate is available (R7); lockfile + integration-test note (§7 B).
 - **v2.3 (17 Dec, 16:45):** roles and roster filled in (A = Vedansh, B = Yash, C = Vinayak); the absence rule (R7); keyword list v2 + precedence (§4.10); group-level 30-min merge window + rejecting invalid reports (§4.1); risk is derived data (no version bump, no NaN) (§4.2); `Event` → `DeskEvent`, the `night` field, `listEvents` (§6.2–6.4); `acceptOffer` as a DynamoDB transaction with retry; writes through AppSync + an `onChange` subscription; replay is Lambda-only (§6.5); public `simulateNight` limited to precomputed seeds (no WAF); root files owned by B + the lockfile overrides; this team's AWS setup (R5); Vinayak away until Fri morning (§7).
