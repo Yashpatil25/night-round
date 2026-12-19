@@ -256,7 +256,7 @@ Central/Old Delhi (Jama Masjid, Meena Bazaar, Chandni Chowk, Kashmere Gate, Laho
 - **Crews without internet can accept by phone;** the operator marks it in one tap.
 - *P2 extras:* if the van hasn't arrived by the ETA + 15 min, a check-in alert goes to the crew, then the operator. If someone has been picked up but isn't marked inside after 30 min, an alert goes to the crew and the shelter caretaker.
 
-**5. Refusals are respected.** The person gets a blanket now and a re-check at **2 AM**, or **+60 min** if it's already past 2 AM. A second refusal is final for the night.
+**5. Refusals are respected.** The person gets a blanket now and a re-check at **2 AM**, or **+60 min** if it's already past 2 AM. **No re-check after the 04:00 shift end:** a refusal after 03:00 is final, and the line says so ("No re-check tonight: the rescue teams' shift ends at 04:00"). A second refusal is final for the night.
 
 **6. Closes the loop.** The reporter sees **one status line**, nothing else: "Reported. Finding a van and a bed." → "Van A is on the way." → "Picked up." → **"She's inside."** / "Chose to stay; blanket given." No personal data.
 
@@ -427,7 +427,7 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
      → if no van can come: Red (operator options) → wait for operator/van
   → Accepted → watch ETA (+15 min check-in, P2) → Picked up (crew count) → To shelter
   → Inside → status line "inside" → Close
-  → Refused → blanket → Wait until 02:00 (or +60 min) × TIME_SCALE → Re-check (2nd refusal = final)
+  → Refused → blanket → Wait until 02:00 (or +60 min; none after 04:00) × TIME_SCALE → Re-check (2nd refusal = final)
 ```
 - `TIME_SCALE` env var: 1 in real use, 1/60 in Live replay.
 - Free tier: 4,000 transitions a month. One Live replay with ~30 spots uses roughly 300–500, so **run full Live replays sparingly** and use `simulateNight` (Lambda, cached) for everything else.
@@ -507,7 +507,7 @@ C (Vinayak) left on 19 Dec. His lane is split between A and B. The frontend spec
   - the silent van is blocked until "I'm available"
   - red when no van can come
 - **Concurrency (B):** two simultaneous `acceptOffer` calls → exactly one wins and the other gets `ALREADY_TAKEN`. Two check-ins competing for the last bed → exactly one succeeds.
-- **Refusals:** re-check at 02:00 (or +60 min); a second refusal is final.
+- **Refusals:** re-check at 02:00 (or +60 min); no re-check after the 04:00 shift end (a refusal after 03:00 is final); a second refusal is final. The live lifecycle and `simulate()` use the same rule.
 - **Risk (A):** every §4 weight; NaN or missing temperature/time → error; rescore never changes `version`.
 - **Keyword fill:** a table of Hinglish phrases → the expected fields (incl. 'chota bachcha' → NOT injured, 'aurat aur bachcha' → family).
 - **Simulator:**
