@@ -5,7 +5,9 @@ import { Function as LambdaFn } from 'aws-cdk-lib/aws-lambda';
 import { StateGraph } from 'aws-cdk-lib/aws-stepfunctions';
 import { HUMAN_MIN_S, humanWaits, plan } from '../lifecycle/handler';
 import { caseLifecycleChain } from '../lifecycle/machine';
-import { freeVanUpdate, offerResult } from '../mutations/handler';
+import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { SFNClient } from '@aws-sdk/client-sfn';
+import { caseStep, freeVanUpdate, offerResult } from '../mutations/handler';
 import type { ReplayRun } from './run';
 import { badHumanVan, scriptFor, standIns } from './handler';
 
@@ -31,6 +33,34 @@ test('offerResult: plain OFFERED unless the offer goes to the running replay\'s 
   assert.deepEqual(offerResult('van-A', 'replay-2026-01-06-s7-1', 60, run({ humanVan: 'van-A', stoppedAt: new Date().toISOString() })), plain);
   assert.deepEqual(offerResult('van-A', 'replay-2026-01-06-s7-1', 60, run({ humanVan: 'van-A' })),
     { result: 'OFFERED_HUMAN', wait: { offer: 20, remind: 20 } });
+});
+
+test('caseStep: a case the dispatcher offered before Queue parked its token gets the same answer as dispatchSpot', async () => {
+  const night = 'replay-2026-01-06-s7-99';
+  const human: ReplayRun = { night, date: '2026-01-06', seed: 7, timeScale: 1 / 60, startedAt: new Date().toISOString(), nightStart: '2026-01-06T16:30:00.000Z',
+    endsAt: new Date(Date.now() + 60e3).toISOString(), sent: 0, scriptSent: 0, reports: 1, humanVan: 'van-A' } as ReplayRun;
+  const spots: Record<string, unknown> = {
+    [`${night}:spot-1`]: { id: `${night}:spot-1`, night, status: 'offered', vanId: 'van-A', risk: { total: 40 } },
+    [`${night}:spot-2`]: { id: `${night}:spot-2`, night, status: 'offered', vanId: 'van-B', risk: { total: 40 } },
+    '2026-12-19:spot-3': { id: '2026-12-19:spot-3', night: '2026-12-19', status: 'offered', vanId: 'van-A', risk: { total: 40 } },
+  };
+  const outputs: unknown[] = [];
+  const dbSend = DynamoDBDocumentClient.prototype.send;
+  const sfnSend = SFNClient.prototype.send;
+  DynamoDBDocumentClient.prototype.send = (async (cmd: { input: { Key: { id?: string; key?: string } } }) =>
+    ({ Item: cmd.input.Key.key === 'replay#current' ? human : spots[cmd.input.Key.id!] })) as never;
+  SFNClient.prototype.send = (async (cmd: { input: { output: string } }) => { outputs.push(JSON.parse(cmd.input.output)); return {}; }) as never;
+  try {
+    for (const id of Object.keys(spots)) assert.equal((await caseStep(id, 'queue', 'tok')).code, 'OFFERED');
+  } finally {
+    DynamoDBDocumentClient.prototype.send = dbSend;
+    SFNClient.prototype.send = sfnSend;
+  }
+  assert.deepEqual(outputs, [
+    { result: 'OFFERED_HUMAN', wait: humanWaits(40, 1 / 60) }, // the human van on the running replay's night
+    { result: 'OFFERED' }, // a stand-in van: plain, exactly as before
+    { result: 'OFFERED' }, // a real night: plain, and the run is never read
+  ]);
 });
 
 test('state machine: OFFERED goes straight to AwaitAccept as before; OFFERED_HUMAN copies the van\'s waits into $.t first', () => {

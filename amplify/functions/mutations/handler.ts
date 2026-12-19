@@ -431,6 +431,12 @@ export function offerResult(vanId: string, night: string, riskTotal: number, run
 }
 
 /** Resume a waiting Step Functions task. A token that already timed out or finished is fine: the execution has moved on. */
+/** The answer for an offer to vanId, whichever path resumes the case (dispatchSpot, or a step that finds the case already
+ * offered). Only replay nights can have a human van; live nights skip the run read. */
+async function offerFor(vanId: unknown, night: string, riskTotal: number) {
+  return typeof vanId === 'string' ? offerResult(vanId, night, riskTotal, isReplayNight(night) ? await currentRun(db, T.counter) : undefined) : { result: 'OFFERED' };
+}
+
 async function resume(token: unknown, result: string, extra: Record<string, unknown> = {}) {
   if (typeof token !== 'string') return;
   try {
@@ -542,7 +548,12 @@ export async function caseStep(spotId: string, step: string, token?: string): Pr
   const run = STEPS[step];
   if (!run) return fail('BAD_STEP');
   const r = await run(spotId, token);
-  if (r.code !== 'OK') await resume(token, r.code);
+  if (r.code === 'OFFERED') {
+    // The dispatcher offered before this task parked its token (common at 1/60): same answer as dispatchSpot's resume.
+    const spot = await get(T.spot, spotId);
+    const o = await offerFor(spot?.vanId, (spot?.night as string) ?? '', ((spot?.risk as { total?: number } | undefined)?.total) ?? 0);
+    await resume(token, o.result, o.wait ? { wait: o.wait } : {});
+  } else if (r.code !== 'OK') await resume(token, r.code);
   return r;
 }
 
@@ -632,8 +643,7 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
       return fail('CONFLICT');
     }
     if (vanId) {
-      // Only replay nights can have a human van; live nights skip the run read.
-      const o = offerResult(vanId, spot.night as string, (p.risk as { total: number }).total, isReplayNight(spot.night as string) ? await currentRun(db, T.counter) : undefined);
+      const o = await offerFor(vanId, spot.night as string, (p.risk as { total: number }).total);
       await resume(token, o.result, o.wait ? { wait: o.wait } : {});
     }
     return event ? changed(event, { spotId, vanId, shelterIds: held.map((s) => s.id) }) : { ...(await changed({}, { spotId })), event: undefined };
