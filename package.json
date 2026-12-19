@@ -14,9 +14,11 @@
   },
   "dependencies": {
     "aws-amplify": "^6.22.3",
+    "leaflet": "^1.9.4",
     "next": "^16.5.3",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-leaflet": "^5.0.0"
   },
   "devDependencies": {
     "@aws-amplify/backend": "^1.25.1",
@@ -25,6 +27,7 @@
     "@aws-sdk/client-sfn": "^3.1192.0",
     "@aws-sdk/lib-dynamodb": "^3.1192.0",
     "@tailwindcss/postcss": "^4.3.5",
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
