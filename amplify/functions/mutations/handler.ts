@@ -159,26 +159,41 @@ export function availableBy(id: Identity): string {
  * The write that frees a Live replay's van when the run stops or ends: idle, nobody on board, no job, so no phone or desk
  * shows a dead job. A van holding another night's spot (a real case) is left alone. Pure, for the test.
  */
-export function freeVanUpdate(vanId: string, night: string, t: string) {
+/**
+ * Whether a stopped run may free this van: its job is on the run's night, or its block came from the run's night
+ * (reassign records blockedNight). A van blocked by a real case's escalation, or blocked before blockedNight existed,
+ * stays blocked until its crew or the desk taps "I'm available". An idle van with no job is the run's to reset.
+ */
+export function runOwnsVan(van: { status?: unknown; spotId?: unknown; blockedNight?: unknown }, night: string): boolean {
+  if (typeof van.spotId === 'string') return van.spotId.startsWith(`${night}:`);
+  return van.status === 'blocked' ? van.blockedNight === night : true;
+}
+
+/** The write for freeVan, conditional on the version runOwnsVan was checked against. */
+export function freeVanUpdate(vanId: string, version: number, t: string) {
   return {
     TableName: T.van,
     Key: { id: vanId },
-    ConditionExpression: 'attribute_exists(id) AND (attribute_not_exists(spotId) OR begins_with(spotId, :prefix))',
-    UpdateExpression: 'SET #s = :idle, onboard = :zero, version = version + :one, updatedAt = :t REMOVE spotId',
+    ConditionExpression: 'version = :v',
+    UpdateExpression: 'SET #s = :idle, onboard = :zero, version = version + :one, updatedAt = :t REMOVE spotId, blockedNight',
     ExpressionAttributeNames: S,
-    ExpressionAttributeValues: { ':prefix': `${night}:`, ':idle': 'idle', ':zero': 0, ':one': 1, ':t': t },
+    ExpressionAttributeValues: { ':v': version, ':idle': 'idle', ':zero': 0, ':one': 1, ':t': t },
   };
 }
 
 /** Backend only (replay Lambda): free one of a stopped run's vans, through AppSync so onChange pushes it to /van and /desk. */
-export async function freeVan(vanId: string, night: string): Promise<Change> {
-  const van = await get(T.van, vanId);
-  if (!van) return fail('NOT_FOUND');
-  if (van.status === 'idle' && !van.onboard && van.spotId == null) return fail('ALREADY_DONE'); // nothing to free, nothing to push
-  const t = await clockNow(night);
-  const event = newEvent(night, t, 'van_freed', 'DynamoDB conditional write', `Van ${vanId} freed: the Live replay stopped, so its job ended with it.`, { vanId });
-  const r = await transact([{ Update: freeVanUpdate(vanId, night, t) }, { Put: { TableName: T.event, Item: event } }]);
-  return r === 'ok' ? changed(event, { vanId }) : fail('CONFLICT'); // CONFLICT: it holds a real case's spot now
+export async function freeVan(vanId: string, night: string, attempts = 3): Promise<Change> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const van = await get(T.van, vanId);
+    if (!van) return fail('NOT_FOUND');
+    if (van.status === 'idle' && !van.onboard && van.spotId == null) return fail('ALREADY_DONE'); // nothing to free, nothing to push
+    if (!runOwnsVan(van, night)) return fail('CONFLICT'); // a real case's job or escalation block: never the run's to end
+    const t = await clockNow(night);
+    const event = newEvent(night, t, 'van_freed', 'DynamoDB conditional write', `Van ${vanId} freed: the Live replay stopped, so its job ended with it.`, { vanId });
+    const r = await transact([{ Update: freeVanUpdate(vanId, van.version as number, t) }, { Put: { TableName: T.event, Item: event } }]);
+    if (r === 'ok') return changed(event, { vanId });
+  }
+  return fail('CONFLICT'); // the van kept changing: leave it as it is
 }
 
 export async function vanAvailable(vanId: string, by = 'crew tapped "I\'m available"'): Promise<Change> {
@@ -193,7 +208,7 @@ export async function vanAvailable(vanId: string, by = 'crew tapped "I\'m availa
         TableName: T.van,
         Key: { id: vanId },
         ConditionExpression: '#s = :blocked',
-        UpdateExpression: 'SET #s = :idle, version = version + :one, updatedAt = :t',
+        UpdateExpression: 'SET #s = :idle, version = version + :one, updatedAt = :t REMOVE blockedNight',
         ExpressionAttributeNames: S,
         ExpressionAttributeValues: { ':blocked': 'blocked', ':idle': 'idle', ':one': 1, ':t': t },
       },
@@ -518,8 +533,9 @@ async function reassign(spotId: string): Promise<Change> {
       ExpressionAttributeNames: S,
       ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':open': 'open', ':none': 'none', ':one': 1, ':t': t } } },
     { Update: { TableName: T.van, Key: { id: vanId }, ConditionExpression: 'spotId = :spot',
-      UpdateExpression: 'SET #s = :blocked, version = version + :one, updatedAt = :t REMOVE spotId', ExpressionAttributeNames: S,
-      ExpressionAttributeValues: { ':spot': spotId, ':blocked': 'blocked', ':one': 1, ':t': t } } },
+      // blockedNight: which night's escalation blocked it, so stopping a Live replay never frees a van a real case blocked.
+      UpdateExpression: 'SET #s = :blocked, blockedNight = :night, version = version + :one, updatedAt = :t REMOVE spotId', ExpressionAttributeNames: S,
+      ExpressionAttributeValues: { ':spot': spotId, ':blocked': 'blocked', ':night': spot.night, ':one': 1, ':t': t } } },
     { Put: { TableName: T.event, Item: event } },
   ]);
   return r === 'ok' ? changed(event, { spotId, vanId }) : fail('NOT_OFFERED');

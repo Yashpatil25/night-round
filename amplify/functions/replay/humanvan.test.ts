@@ -7,7 +7,7 @@ import { HUMAN_MIN_S, humanWaits, plan } from '../lifecycle/handler';
 import { caseLifecycleChain } from '../lifecycle/machine';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { SFNClient } from '@aws-sdk/client-sfn';
-import { caseStep, freeVanUpdate, offerResult } from '../mutations/handler';
+import { caseStep, freeVanUpdate, offerResult, runOwnsVan } from '../mutations/handler';
 import type { ReplayRun } from './run';
 import { badHumanVan, scriptFor, standIns } from './handler';
 
@@ -63,6 +63,25 @@ test('caseStep: a case the dispatcher offered before Queue parked its token gets
   ]);
 });
 
+test('reassign records which night blocked the van (blockedNight), so a replay stop can tell a real case\'s block apart', async () => {
+  const spot = { id: '2026-12-19:spot-1', night: '2026-12-19', status: 'offered', vanId: 'van-A', place: 'Jama Masjid gate 1', synthetic: false };
+  const writes: { Update?: { Key: { id: string }; UpdateExpression: string; ExpressionAttributeValues: Record<string, unknown> } }[] = [];
+  const dbSend = DynamoDBDocumentClient.prototype.send;
+  DynamoDBDocumentClient.prototype.send = (async (cmd: { input: { Key?: { id?: string }; TransactItems?: typeof writes } }) => {
+    if (cmd.input.TransactItems) { writes.push(...cmd.input.TransactItems); return {}; }
+    return { Item: cmd.input.Key?.id === spot.id ? spot : undefined };
+  }) as never;
+  try {
+    assert.equal((await caseStep(spot.id, 'reassign')).code, 'OK');
+  } finally {
+    DynamoDBDocumentClient.prototype.send = dbSend;
+  }
+  const van = writes.find((w) => w.Update?.Key.id === 'van-A')!.Update!;
+  assert.match(van.UpdateExpression, /SET #s = :blocked, blockedNight = :night,/);
+  assert.equal(van.ExpressionAttributeValues[':night'], '2026-12-19');
+  assert.equal(runOwnsVan({ status: 'blocked', blockedNight: van.ExpressionAttributeValues[':night'] }, 'replay-2026-01-06-s7-1'), false);
+});
+
 test('state machine: OFFERED goes straight to AwaitAccept as before; OFFERED_HUMAN copies the van\'s waits into $.t first', () => {
   const stack = new Stack();
   const chain = caseLifecycleChain(stack, LambdaFn.fromFunctionArn(stack, 'Fn', 'arn:aws:lambda:ap-southeast-2:123456789012:function:x'));
@@ -98,15 +117,23 @@ test('startReplay humanVan: absent or one of the night\'s vans; that van gets no
   assert.equal(scriptFor(script, 'van-B').length, 0);
 });
 
-test('stopReplay frees the run\'s vans: idle, 0 on board, no spotId; never a van holding another night\'s spot', () => {
-  const u = freeVanUpdate('van-A', 'replay-2026-01-06-s7-1', '2026-01-06T17:00:00.000Z');
+test('stopReplay frees the run\'s vans: idle, 0 on board, no spotId; never a van a real case holds or blocked', () => {
+  const run = 'replay-2026-01-06-s7-1';
+  assert.equal(runOwnsVan({ status: 'toSpot', spotId: `${run}:spot-3` }, run), true); // the run's own job
+  assert.equal(runOwnsVan({ status: 'blocked', blockedNight: run }, run), true); // blocked by the run's escalation
+  assert.equal(runOwnsVan({ status: 'idle' }, run), true); // nothing to protect
+  assert.equal(runOwnsVan({ status: 'offered', spotId: '2026-12-19:spot-1' }, run), false); // a real case's job
+  assert.equal(runOwnsVan({ status: 'blocked', blockedNight: '2026-12-19' }, run), false); // a real case's escalation
+  assert.equal(runOwnsVan({ status: 'blocked', blockedNight: 'replay-2026-01-06-s7-0' }, run), false); // another run's
+  assert.equal(runOwnsVan({ status: 'blocked' }, run), false); // blocked before blockedNight was recorded: unknown, keep it
+  const u = freeVanUpdate('van-A', 7, '2026-01-06T17:00:00.000Z');
   assert.deepEqual(u.Key, { id: 'van-A' });
-  assert.match(u.UpdateExpression, /SET #s = :idle, onboard = :zero, version = version \+ :one, updatedAt = :t REMOVE spotId$/);
+  assert.match(u.UpdateExpression, /SET #s = :idle, onboard = :zero, version = version \+ :one, updatedAt = :t REMOVE spotId, blockedNight$/);
   assert.equal(u.ExpressionAttributeValues[':idle'], 'idle');
   assert.equal(u.ExpressionAttributeValues[':zero'], 0);
-  // Only a van with no job or a job on this run's night: a real case's spot id starts with its own night.
-  assert.equal(u.ConditionExpression, 'attribute_exists(id) AND (attribute_not_exists(spotId) OR begins_with(spotId, :prefix))');
-  assert.equal(u.ExpressionAttributeValues[':prefix'], 'replay-2026-01-06-s7-1:');
+  // Written only if the van is unchanged since runOwnsVan was checked.
+  assert.equal(u.ConditionExpression, 'version = :v');
+  assert.equal(u.ExpressionAttributeValues[':v'], 7);
   // DynamoDB rejects a name or value that is passed but unused.
   const expr = `${u.ConditionExpression} ${u.UpdateExpression}`;
   for (const k of [...Object.keys(u.ExpressionAttributeValues), ...Object.keys(u.ExpressionAttributeNames)]) assert.ok(expr.includes(k), k);
