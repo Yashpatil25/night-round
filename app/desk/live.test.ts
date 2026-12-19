@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nightOf as serverNightOf } from '../../amplify/functions/mutations/handler';
-import { nightOf, upsert, useful } from './live';
+import { mergeShelters, nightOf, upsert, useful } from './live';
 
 test('nightOf matches the server', () => {
   for (const t of ['2026-12-19T06:29:59Z', '2026-12-19T06:30:00Z', '2026-12-19T18:00:00Z', '2026-12-18T22:30:00Z', '2026-01-06T16:30:00Z']) {
@@ -23,4 +23,12 @@ test('useful ignores failed and empty Changes', () => {
   assert.equal(useful({ ok: false, spot: {} }), false);
   assert.equal(useful({ ok: true, spot: null, van: null, event: null }), false);
   assert.equal(useful({ ok: true, event: {} }), true);
+});
+
+test('mergeShelters keeps only DUSIB shelters, by version, for loads and pushes alike', () => {
+  const loaded = mergeShelters({}, [{ id: 'NS113', version: 2, held: 3 }, { id: 'test-shelter', version: 0, held: 0 }]);
+  assert.deepEqual(Object.keys(loaded), ['NS113']);
+  const pushed = mergeShelters(loaded, [{ id: 'NS113', version: 1, held: 0 }, { id: 'TEST1', version: 5, held: 1 }, { id: 'NS011', version: 0, held: 1 }]);
+  assert.deepEqual(Object.keys(pushed).sort(), ['NS011', 'NS113']);
+  assert.equal(pushed.NS113.held, 3); // the older pushed row lost
 });
