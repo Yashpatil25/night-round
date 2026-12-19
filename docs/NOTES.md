@@ -85,3 +85,21 @@ Timestamped lines, newest at the bottom (IST). Format: `HH:MM what happened → 
     - The public submitReport cap (30 per IST day) is shared by all API-key callers.
     - Headline metric still needs a team call.
   - **Cleanup:** `git worktree remove` the `nr-claude` worktree (#25 merged); delete local branches `local/yashdev-22-24-29`, `local/yashdev-main-29` and `local/yashdev-voice-pickup`; keep the `night-round-review` worktree.
+- 11:36 Team change: **Vinayak (C) is out sick and drops out.** His `/app` work (`c/replay`, `c/desk`) was never pushed, so every screen is built from scratch, with his handover as the spec: `docs/handover-frontend-vinayak.md` (§2 = backend rules for /desk and /van, §3 = open bugs). New ownership (never edit the other person's app folders):
+
+  | Who | Builds |
+  |---|---|
+  | Vedansh (A) | `/core`; `app/replay`, `app/report`, `app/s/[token]`; README / writeup / article |
+  | Yash (B) | `/amplify`; `app/login`, `app/desk`, `app/van`; the shared shell (layout, nav, Amplify config, Leaflet + OSM map component, footer credits) |
+  | Both | the demo video |
+
+  - **Timeline (Sat 19 → Sun 20 Dec):**
+    - ~12:30 shell PR merged;
+    - /login + /desk PR, tested signed in on yashdev;
+    - /van PR (offer, accept, voice, crew count, outcome), tested signed in;
+    - Sat 9 PM feature freeze, fresh-clone judge test and R8 AWS check on production;
+    - Sun 12 PM video and README;
+    - Sun 6 PM submit.
+  - **Open bugs from the handover (§3):**
+    - B, in the recordPickup/replay PR: `mutations/handler.ts` logs `crew tapped "I'm available"` even when the desk pressed the button (log who pressed it); events are written with `synthetic: false` for synthetic spots (copy the spot's flag).
+    - A: replay seed 1, 6 Jan shows a "0 children, risk 35" spot (a crew count of 0 may leave an empty group); a refusal after 03:00 logs a re-check at 04:xx, after the vans stop; 6 Jan is 10.6 °C at 22:00, so the video's "3 °C" line doesn't match.
