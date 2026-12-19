@@ -6,7 +6,7 @@
       "kind": "refused",
       "moment": "refused",
       "title": "A refusal is respected",
-      "why": "The person chooses to stay. They get a blanket now and a re-check at 2 AM (or 60 minutes later if it is already past 2 AM)."
+      "why": "The person chooses to stay. They get a blanket now and a re-check at 2 AM (or 60 minutes later if it is already past 2 AM, unless that is after the teams' shift ends at 4 AM)."
     },
     {
       "eventId": "replay-2026-01-06-s1:e11",
@@ -112,7 +112,7 @@
       "kind": "refused",
       "moment": "refused",
       "title": "A refusal is respected",
-      "why": "The person chooses to stay. They get a blanket now and a re-check at 2 AM (or 60 minutes later if it is already past 2 AM)."
+      "why": "The person chooses to stay. They get a blanket now and a re-check at 2 AM (or 60 minutes later if it is already past 2 AM, unless that is after the teams' shift ends at 4 AM)."
     },
     {
       "eventId": "replay-2026-01-06-s1:e9",
