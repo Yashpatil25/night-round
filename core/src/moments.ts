@@ -40,7 +40,7 @@ const MOMENTS = [
     // fewer people found, but not 0: "The crew counts 2 at …, not 3: 1 bed released."
     match: (e: DeskEvent) => /counts [1-9]\d* at .*, not \d+: .*released/.test(e.text) },
   { moment: 'refused', kind: 'refused', title: 'A refusal is respected',
-    why: 'The person chooses to stay. They get a blanket now and a re-check at 2 AM (or 60 minutes later if it is already past 2 AM).' },
+    why: 'The person chooses to stay. They get a blanket now and a re-check at 2 AM (or 60 minutes later if it is already past 2 AM, unless that is after the teams\' shift ends at 4 AM).' },
   { moment: 'recheck', kind: 'recheck', title: 'The 2 AM re-check',
     why: 'The crew goes back to the person who chose to stay. A second refusal is final for the night.' },
   { moment: 'no_bed', kind: 'red_no_bed', title: 'No fitting bed: the operator is told',
