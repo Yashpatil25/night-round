@@ -4,6 +4,7 @@ import { lifecycle } from '../functions/lifecycle/resource';
 import { mutations } from '../functions/mutations/resource';
 import { replay } from '../functions/replay/resource';
 import { simulate } from '../functions/simulate/resource';
+import { voice } from '../functions/voice/resource';
 
 // Mirrors shared/types.ts. Clients only READ these tables: every write goes through B's
 // custom mutations (Lambda, DynamoDB conditional writes on `version`), so model mutations are off.
@@ -322,6 +323,15 @@ export const schema = a.schema({
     .returns(a.ref('ReplayRun'))
     .handler(a.handler.function(replay))
     .authorization((allow) => [allow.groups(['desk'])]),
+
+  // /van/[id]: the job's Hindi voice line (Polly Kajal neural, cached in S3 by text hash). Null without an offer or assignment.
+  OfferVoice: a.customType({ url: a.url().required(), text: a.string().required(), expiresAt: a.datetime().required(), cached: a.boolean().required() }),
+  getOfferVoice: a
+    .query()
+    .arguments({ spotId: a.id().required() })
+    .returns(a.ref('OfferVoice'))
+    .handler(a.handler.function(voice))
+    .authorization((allow) => [allow.groups(['van', 'desk'])]),
 
   onChange: a
     .subscription()
