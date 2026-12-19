@@ -9,6 +9,10 @@ export function upsert<T extends { id: string; version: number }>(rows: Record<s
   return old && old.version > row.version ? rows : { ...rows, [row.id]: row };
 }
 
+/** Merge shelter rows by version, keeping only DUSIB shelters (NS codes): yashdev also holds a test row. For first loads and pushed Changes alike. */
+export const mergeShelters = <T extends { id: string; version: number }>(rows: Record<string, T>, list: readonly T[]): Record<string, T> =>
+  list.filter((s) => /^NS\d+$/.test(s.id)).reduce((acc, s) => upsert(acc, s), rows);
+
 /** onChange rule: ignore Changes with ok = false, or where spot, van and event are all null. */
 export const useful = (c: { ok: boolean; spot?: unknown; van?: unknown; event?: unknown } | null | undefined): boolean =>
   !!c && c.ok && !!(c.spot || c.van || c.event);

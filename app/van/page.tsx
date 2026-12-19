@@ -7,7 +7,7 @@ import { Hub } from 'aws-amplify/utils';
 import type { Schema } from '../../amplify/data/resource';
 import Map, { type MapPoint } from '../components/Map';
 import { whoAmI, type Who } from '../lib/session';
-import { upsert, useful } from '../desk/live';
+import { mergeShelters, upsert, useful } from '../desk/live';
 
 type Spot = Schema['SpotRow']['type'];
 type Van = Schema['VanRow']['type'];
@@ -67,7 +67,7 @@ export default function VanPage() {
       setVan((v) => (v && v.version > r.data!.version ? v : (r.data as Van)));
       if (r.data.spotId) await loadSpot(r.data.spotId);
       const sh = await api().models.Shelter.list({ limit: 1000 });
-      setShelters((p) => sh.data.reduce((acc, s) => upsert(acc, s as Shelter), p));
+      setShelters((p) => mergeShelters(p, sh.data as Shelter[]));
     } catch (e) {
       setMessage(`Could not load the van: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -80,7 +80,7 @@ export default function VanPage() {
       if (c.van.spotId && c.van.spotId !== c.spot?.id) loadSpot(c.van.spotId);
     }
     if (c.spot && (c.spot.vanId === vanId || c.spot.id === spotIdRef.current)) setSpots((p) => upsert(p, c.spot!));
-    if (c.shelters?.length) setShelters((p) => c.shelters!.reduce((m, s) => upsert(m, s), p));
+    if (c.shelters?.length) setShelters((p) => mergeShelters(p, c.shelters!));
   }, [vanId, loadSpot]);
 
   useEffect(() => {

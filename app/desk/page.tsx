@@ -7,7 +7,7 @@ import { Hub } from 'aws-amplify/utils';
 import type { Schema } from '../../amplify/data/resource';
 import Map, { type MapPoint } from '../components/Map';
 import { whoAmI, type Who } from '../lib/session';
-import { nightOf, upsert, useful } from './live';
+import { mergeShelters, nightOf, upsert, useful } from './live';
 
 type Spot = Schema['SpotRow']['type'];
 type Van = Schema['VanRow']['type'];
@@ -71,7 +71,7 @@ export default function Desk() {
     if (!c || !useful(c)) return; // handover §2: ignore ok = false, and Changes with no spot, van or event
     if (c.spot && c.spot.night === nightRef.current) setSpots((p) => upsert(p, c.spot!));
     if (c.van) setVans((p) => upsert(p, c.van!));
-    if (c.shelters?.length) setShelters((p) => c.shelters!.reduce((m, s) => upsert(m, s), p));
+    if (c.shelters?.length) setShelters((p) => mergeShelters(p, c.shelters!));
     if (c.event && c.event.night === nightRef.current) addEvents([c.event]);
   }, [addEvents]);
 
@@ -92,8 +92,7 @@ export default function Desk() {
       if (ev.errors?.length) throw new Error(ev.errors.map((e) => e.message).join('; '));
       setSpots((p) => sp.reduce((acc, s) => upsert(acc, s), p));
       setVans((p) => vs.reduce((acc, v) => upsert(acc, v), p));
-      // Only DUSIB shelters (NS codes): yashdev also holds a test row.
-      setShelters((p) => sh.filter((s) => /^NS\d+$/.test(s.id)).reduce((acc, s) => upsert(acc, s), p));
+      setShelters((p) => mergeShelters(p, sh));
       addEvents(ev.data);
     } catch (e) {
       setMessage(`Could not load the night: ${e instanceof Error ? e.message : String(e)}`);
