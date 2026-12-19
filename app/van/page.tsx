@@ -15,14 +15,9 @@ type Shelter = Schema['ShelterRow']['type'];
 type Change = Schema['Change']['type'];
 type Reply<T> = { data?: T | null; errors?: { message: string }[] };
 type Voice = Schema['OfferVoice']['type'];
-// shortcut: recordPickup (#37) isn't in main's schema yet, so it's called untyped; drop this once #37 merges.
-type Pending = {
-  mutations: { recordPickup?: (a: { spotId: string; vanId: string; actualCounts: number[] }) => Promise<Reply<Change>> };
-};
 
 let client: ReturnType<typeof generateClient<Schema>> | undefined;
 const api = () => (client ??= generateClient<Schema>({ authMode: 'userPool' }));
-const pending = () => api() as unknown as Pending;
 
 const CODE_TEXT: Record<string, string> = {
   ALREADY_TAKEN: 'another van took this job',
@@ -135,10 +130,8 @@ export default function VanPage() {
 
   function pickup(e: FormEvent) {
     e.preventDefault();
-    const record = pending().mutations.recordPickup;
     if (!spot || !vanId) return;
-    if (!record) { setMessage('Picked up: not deployed here yet.'); return; }
-    act('Picked up', () => record({ spotId: spot.id, vanId, actualCounts: counts }));
+    act('Picked up', () => api().mutations.recordPickup({ spotId: spot.id, vanId, actualCounts: counts }));
   }
   const outcome = (o: 'inside' | 'refused' | 'hospital' | 'not_found', label: string) =>
     act(label, () => api().mutations.recordOutcome({ spotId: spot!.id, outcome: o }));
