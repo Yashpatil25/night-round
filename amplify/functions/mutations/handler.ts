@@ -50,8 +50,9 @@ export const nightOf = (iso: string) => new Date(Date.parse(iso) + (5.5 - 12) * 
 /** The time to write for a night: the replay clock on the running replay's night, the wall clock otherwise. */
 const clockNow = (night: string) => nowFor(db, T.counter, night);
 
-function newEvent(night: string, t: string, kind: string, service: string, text: string, ids: { spotId?: string; vanId?: string }): Item {
-  return { id: crypto.randomUUID(), night, t, kind, service, text, ...ids, synthetic: isReplayNight(night), createdAt: t, updatedAt: t, __typename: 'Event' };
+/** An Event row. `synthetic`: the spot's own flag where there is a spot, else whether the night is a Live replay's. */
+export function newEvent(night: string, t: string, kind: string, service: string, text: string, ids: { spotId?: string; vanId?: string; synthetic?: unknown }): Item {
+  return { id: crypto.randomUUID(), night, t, kind, service, text, ...ids, synthetic: ids.synthetic === true || isReplayNight(night), createdAt: t, updatedAt: t, __typename: 'Event' };
 }
 
 /**
@@ -110,7 +111,7 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
   const event = newEvent(spot.night as string, t, 'accepted', 'DynamoDB conditional write',
     byPhone ? `Van ${vanId} accepted by phone (marked by the operator). Only one acceptance can win.`
             : `Van ${vanId} accepted. Only one acceptance can win.`,
-    { spotId, vanId });
+    { spotId, vanId, synthetic: spot.synthetic });
   const r = await transact([
     {
       Update: {
@@ -143,12 +144,23 @@ export async function acceptOffer(spotId: string, vanId: string, byPhone: boolea
   return changed(event, { spotId, vanId });
 }
 
-export async function vanAvailable(vanId: string): Promise<Change> {
+/** Who pressed "I'm available", for the desk log: the van's crew, the operator at the desk, or a Live replay's stand-in crew. */
+export function availableBy(id: Identity): string {
+  const i = id as { groups?: unknown; claims?: Record<string, unknown> } | null | undefined;
+  const g = (i?.groups ?? i?.claims?.['cognito:groups']) as unknown;
+  const groups = Array.isArray(g) ? g : [];
+  if (groups.includes('desk')) return 'the operator marked it available from the desk';
+  if (groups.includes('van')) return 'crew tapped "I\'m available"';
+  if (fromBackend(id)) return 'the Live replay\'s stand-in crew tapped "I\'m available"';
+  return 'marked available';
+}
+
+export async function vanAvailable(vanId: string, by = 'crew tapped "I\'m available"'): Promise<Change> {
   // A van of the running Live replay reports on the replay's night and clock; any other on the wall-clock night.
   const run = await currentRun(db, T.counter);
   const night = running(run) && run.vans.includes(vanId) ? run.night : nightOf(new Date().toISOString());
   const t = await clockNow(night);
-  const event = newEvent(night, t, 'van_available', 'DynamoDB conditional write', `Van ${vanId}: crew tapped "I'm available". It can get new jobs again.`, { vanId });
+  const event = newEvent(night, t, 'van_available', 'DynamoDB conditional write', `Van ${vanId}: ${by}. It can get new jobs again.`, { vanId });
   const r = await transact([
     {
       Update: {
@@ -221,7 +233,7 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
     const vanId = spot.vanId as string | undefined;
     const waiting = o.left.reduce((n, g) => n + g.count, 0);
     const event = newEvent(spot.night as string, t, `outcome_${outcome}`, 'DynamoDB conditional write',
-      `${spot.place}: ${o.line} Bed counts updated with a conditional write.${waiting ? ` ${waiting} more here still need a bed: the case is open again (red_no_bed).` : ''}`, { spotId, vanId });
+      `${spot.place}: ${o.line} Bed counts updated with a conditional write.${waiting ? ` ${waiting} more here still need a bed: the case is open again (red_no_bed).` : ''}`, { spotId, vanId, synthetic: spot.synthetic });
     const r = await transact([
       { Update: { TableName: T.spot, Key: { id: spotId }, ...o.update } },
       ...plan.map((s) => ({
@@ -297,8 +309,8 @@ export function pickupWrites(spot: Item, vanId: string, p: Pick<ReturnType<typeo
   const night = spot.night as string;
   const spotId = spot.id as string;
   const reopen = p.riding === 0;
-  const pickup = newEvent(night, t, 'pickup', 'DynamoDB conditional write', p.text, { spotId, vanId });
-  const notice = reopen ? newEvent(night, t, 'notice', 'DynamoDB conditional write', `No bed for group at ${spot.place} — needs a manual call`, { spotId, vanId }) : undefined;
+  const pickup = newEvent(night, t, 'pickup', 'DynamoDB conditional write', p.text, { spotId, vanId, synthetic: spot.synthetic });
+  const notice = reopen ? newEvent(night, t, 'notice', 'DynamoDB conditional write', `No bed for group at ${spot.place} — needs a manual call`, { spotId, vanId, synthetic: spot.synthetic }) : undefined;
   const was = { ':v': spot.version, ':assigned': 'assigned', ':van': vanId, ':one': 1, ':t': t };
   const spotUpdate = { TableName: T.spot, Key: { id: spotId }, ConditionExpression: 'version = :v AND #s = :assigned AND vanId = :van', ExpressionAttributeNames: S,
     ...(reopen
@@ -368,7 +380,7 @@ export async function splitGroup(spotId: string, groupIndex?: number | null): Pr
   if (typeof groups === 'string') return fail(groups);
   const t = await clockNow(spot.night as string);
   const event = newEvent(spot.night as string, t, 'split', 'DynamoDB conditional write',
-    `${spot.place}: the operator marked these as different people, so ${groups.length} groups now. The dispatcher finds beds for the new ones.`, { spotId });
+    `${spot.place}: the operator marked these as different people, so ${groups.length} groups now. The dispatcher finds beds for the new ones.`, { spotId, synthetic: spot.synthetic });
   const r = await transact([
     { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: 'version = :v AND #s = :open',
       UpdateExpression: 'SET groups = :groups, version = version + :one, updatedAt = :t', ExpressionAttributeNames: S,
@@ -411,7 +423,7 @@ async function park(spotId: string, token: string | undefined, wantRed: boolean)
   const red = wantRed && spot.alert !== 'red_no_bed'; // no bed is the real reason: keep that alert, the wait is the same
   const t = await clockNow(spot.night as string);
   const event = red ? newEvent(spot.night as string, t, 'red_no_van', SF,
-    `${spot.place}: no van can come yet. Call the crew, borrow a van from another zone, or call 112 if the person is injured or not responding. The dispatcher offers the case as soon as a van is free.`, { spotId }) : undefined;
+    `${spot.place}: no van can come yet. Call the crew, borrow a van from another zone, or call 112 if the person is injured or not responding. The dispatcher offers the case as soon as a van is free.`, { spotId, synthetic: spot.synthetic }) : undefined;
   const r = await transact([
     { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: '#s = :open',
       UpdateExpression: `SET taskToken = :tok${red ? ', alert = :red, updatedAt = :t' : ''}`, ExpressionAttributeNames: S,
@@ -441,7 +453,7 @@ async function remind(spotId: string, token?: string): Promise<Change> {
   if (!spot || spot.status !== 'offered' || !vanId) return fail('NOT_OFFERED');
   const t = await clockNow(spot.night as string);
   const event = newEvent(spot.night as string, t, 'amber', SF,
-    `Van ${vanId} hasn't accepted yet: louder alert sent. The case is amber on the desk.`, { spotId, vanId });
+    `Van ${vanId} hasn't accepted yet: louder alert sent. The case is amber on the desk.`, { spotId, vanId, synthetic: spot.synthetic });
   const r = await transact([
     { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: '#s = :offered AND vanId = :van',
       UpdateExpression: 'SET alert = :amber, taskToken = :tok, updatedAt = :t', ExpressionAttributeNames: S,
@@ -459,7 +471,7 @@ async function reassign(spotId: string): Promise<Change> {
   const t = await clockNow(spot.night as string);
   const event = newEvent(spot.night as string, t, 'reassigned', SF,
     `Van ${vanId} didn't answer: reassigning. The case keeps its place and its held bed. Van ${vanId} gets no new jobs until its crew taps "I'm available".`,
-    { spotId, vanId });
+    { spotId, vanId, synthetic: spot.synthetic });
   const r = await transact([
     { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: '#s = :offered AND vanId = :van',
       UpdateExpression: 'SET #s = :open, alert = :none, reofferCount = reofferCount + :one, version = version + :one, updatedAt = :t REMOVE vanId, offeredAt, taskToken',
@@ -565,10 +577,10 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
     const stay = p.groups.filter((g) => !rides(g)).reduce((n, g) => n + g.count, 0);
     const stayText = stay ? ` ${stay} without a fitting bed stay at the spot (red_no_bed): the operator decides.` : '';
     const event = vanId
-      ? newEvent(night, t, 'offered', DISPATCH, `${heldText}Job offered to van ${vanId} (about ${Math.round(p.offer!.etaMin)} min away): ${spot.place}. Waiting for the crew to accept.${stayText}`, { spotId, vanId })
+      ? newEvent(night, t, 'offered', DISPATCH, `${heldText}Job offered to van ${vanId} (about ${Math.round(p.offer!.etaMin)} min away): ${spot.place}. Waiting for the crew to accept.${stayText}`, { spotId, vanId, synthetic: spot.synthetic })
       : alert === 'red_no_bed' && spot.alert !== 'red_no_bed'
-        ? newEvent(night, t, 'red_no_bed', DISPATCH, `${spot.place}: no free bed of the right type in any shelter, so no van is sent. The operator decides.`, { spotId })
-        : beds.length ? newEvent(night, t, 'beds_held', DISPATCH, `${heldText}${spot.place} waits for a free van.`, { spotId }) : undefined;
+        ? newEvent(night, t, 'red_no_bed', DISPATCH, `${spot.place}: no free bed of the right type in any shelter, so no van is sent. The operator decides.`, { spotId, synthetic: spot.synthetic })
+        : beds.length ? newEvent(night, t, 'beds_held', DISPATCH, `${heldText}${spot.place} waits for a free van.`, { spotId, synthetic: spot.synthetic }) : undefined;
 
     const token = typeof spot.taskToken === 'string' ? spot.taskToken : undefined;
     const r = await transact([
@@ -724,7 +736,7 @@ export async function ingest(report: Report, t: string): Promise<{ spotId: strin
     const r = addReport({ night: report.night, spots, reports, shelters: [], vans: [] } as unknown as NightState, report);
     const spot = r.state.spots.find((x) => x.id === r.spotId)! as unknown as Item;
     const people = (spot.groups as Group[]).reduce((n, g) => n + g.count, 0);
-    const event = newEvent(report.night, t, 'report', SUBMIT, REPORT_TEXT[r.merged](report.place, people), { spotId: r.spotId });
+    const event = newEvent(report.night, t, 'report', SUBMIT, REPORT_TEXT[r.merged](report.place, people), { spotId: r.spotId, synthetic: report.synthetic });
     const before = spots.find((x) => x.id === r.spotId);
     if ((await transact(reportWrites({ before, spot, report, event, t }))) === 'ok') {
       await publishReport(r.spotId, event.id as string);
@@ -796,7 +808,7 @@ export const handler = async (event: AmplifyEvent): Promise<Change | ReportRecei
   switch (event.fieldName) {
     case 'acceptOffer': return acceptOffer(a.spotId!, a.vanId!, false);
     case 'operatorAcceptByPhone': return acceptOffer(a.spotId!, a.vanId!, true);
-    case 'vanAvailable': return vanAvailable(a.vanId!);
+    case 'vanAvailable': return vanAvailable(a.vanId!, availableBy(event.identity));
     case 'recordOutcome': return recordOutcome(a.spotId!, a.outcome!);
     case 'recordPickup': return recordPickup(a.spotId!, a.vanId!, a.actualCounts);
     case 'splitGroup': return splitGroup(a.spotId!, a.groupIndex);
