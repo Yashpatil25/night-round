@@ -4,6 +4,7 @@ import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, Scan
 import { SendTaskSuccessCommand, SFNClient } from '@aws-sdk/client-sfn';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { crewCount } from '../../../core/src/holds';
+import { END_MIN, RECHECK_MIN } from '../../../core/src/simulate';
 import { addReport, FIRST_STATUS_LINE, splitGroup as coreSplitGroup, type MergeResult } from '../../../core/src/merge';
 import type { NightState } from '../../../core/src/state';
 import type { Category, Report, Shelter, Spot } from '../../../shared/types';
@@ -236,16 +237,51 @@ function statusLine(outcome: Outcome, groups: Group[]): string {
  * a bed (a partial offer), the spot opens again for them (red_no_bed, no van) instead of closing: a case is never dropped.
  * Pure, for the unit test.
  */
-export function spotOutcomeUpdate(version: number, groups: Group[], outcome: Outcome, t: string) {
+// ---- Refusals (§4.5): blanket now, one re-check, a second refusal is final.
+
+/** Minutes since 22:00 on the night's clock (IST): 00:30 is 150, 04:00 is 360; an evening time before 22:00 is negative. */
+export function nightMinute(t: string): number {
+  const d = new Date(Date.parse(t) + 5.5 * 3600e3);
+  const h = d.getUTCHours();
+  return (h >= 12 ? h - 22 : h + 2) * 60 + d.getUTCMinutes();
+}
+
+/**
+ * #45's rule, the simulator's own (core/src/simulate.ts, its constants): a first refusal is re-checked at 02:00, or
+ * 60 min later if it's already past 02:00, unless that is after the rescue teams' 04:00 shift end. The re-check's night
+ * minute, or null when the refusal is final (a second refusal, or no re-check before 04:00).
+ */
+export function recheckMinute(nowMin: number, refusalsBefore: number): number | null {
+  if (refusalsBefore > 0) return null;
+  const m = nowMin >= RECHECK_MIN ? nowMin + 60 : RECHECK_MIN;
+  return m <= END_MIN ? m : null;
+}
+
+export type Refusal = { count: number; line: string; recheckAt?: string; waitS?: number };
+/** What a refusal at night time `t` writes: the count, the reporter's line, and for a re-check its time and the real wait. */
+export function refusalPlan(t: string, refusalsBefore: number, timeScale: number): Refusal {
+  const now = nightMinute(t);
+  const m = recheckMinute(now, refusalsBefore);
+  const blanket = 'Chose to stay; blanket given.';
+  if (m === null) return { count: refusalsBefore + 1, line: refusalsBefore ? blanket : `${blanket} No re-check tonight: the rescue teams' shift ends at 04:00.` };
+  const at = new Date(Date.parse(t) + (m - now) * 60e3);
+  const hhmm = new Date(at.getTime() + 5.5 * 3600e3).toISOString().slice(11, 16);
+  return { count: 1, line: `${blanket} A van checks again at ${hhmm}.`, recheckAt: at.toISOString(), waitS: Math.max(1, Math.round((m - now) * 60 * timeScale)) };
+}
+
+export function spotOutcomeUpdate(version: number, groups: Group[], outcome: Outcome, t: string, refusal?: Refusal) {
   const left = groups.filter((g) => !rides(g));
   const reopen = left.length > 0 && left.length < groups.length;
   const closed = reopen ? groups.filter(rides) : groups; // no group with beds: an old or odd row, close it all as before
-  const line = statusLine(outcome, closed);
+  const line = (!reopen && refusal?.line) || statusLine(outcome, closed);
+  // A whole-spot refusal counts toward the final one; recheckAt is set only while a re-check is due (getStatus: not done).
+  const ref = !reopen && refusal ? { set: `, refusals = :ref${refusal.recheckAt ? ', recheckAt = :at' : ''}`, remove: refusal.recheckAt ? '' : ' REMOVE recheckAt',
+    values: { ':ref': refusal.count, ...(refusal.recheckAt ? { ':at': refusal.recheckAt } : {}) } } : { set: '', remove: '', values: {} };
   const update = reopen
     ? { UpdateExpression: 'SET #s = :open, alert = :nobed, statusLine = :line, groups = :groups, version = version + :one, updatedAt = :t REMOVE vanId, offeredAt, taskToken',
         ExpressionAttributeValues: { ':open': 'open', ':nobed': 'red_no_bed', ':line': `${line} Still finding a bed for the others here.`, ':groups': left } }
-    : { UpdateExpression: 'SET #s = :status, alert = :none, statusLine = :line, groups = :groups, version = version + :one, updatedAt = :t',
-        ExpressionAttributeValues: { ':status': OUTCOME_STATUS[outcome], ':none': 'none', ':line': line, ':groups': groups.map((g) => ({ ...g, heldBeds: 0 })) } };
+    : { UpdateExpression: `SET #s = :status, alert = :none, statusLine = :line, groups = :groups, version = version + :one, updatedAt = :t${ref.set}${ref.remove}`,
+        ExpressionAttributeValues: { ':status': OUTCOME_STATUS[outcome], ':none': 'none', ':line': line, ':groups': groups.map((g) => ({ ...g, heldBeds: 0 })), ...ref.values } };
   return { closed, left: reopen ? left : [], line, update: { ConditionExpression: 'version = :v', UpdateExpression: update.UpdateExpression,
     ExpressionAttributeNames: S, ExpressionAttributeValues: { ':v': version, ...update.ExpressionAttributeValues, ':one': 1, ':t': t } } };
 }
@@ -263,7 +299,9 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
     if (outcome === 'inside' && nobodyOnBoard(spot.groups as Group[])) return fail('NOBODY_ON_BOARD');
 
     const t = await clockNow(spot.night as string);
-    const o = spotOutcomeUpdate(spot.version as number, spot.groups as Group[], outcome, t);
+    const refusal = outcome === 'refused' ? refusalPlan(t, (spot.refusals as number | undefined) ?? 0,
+      isReplayNight(spot.night as string) ? (await currentRun(db, T.counter))?.timeScale ?? 1 : 1) : undefined;
+    const o = spotOutcomeUpdate(spot.version as number, spot.groups as Group[], outcome, t, refusal);
     const ids = [...new Set(o.closed.map((g) => g.holdShelterId).filter((x): x is string => !!x))];
     const rows = await getShelters(ids);
     const shelters = new Map(rows.map((r) => [r.id as string, r as ShelterBeds & { version: number }]));
@@ -301,7 +339,9 @@ export async function recordOutcome(spotId: string, outcome: Outcome, attempts =
       { Put: { TableName: T.event, Item: event } },
     ]);
     if (r === 'ok') {
-      await resume(spot.taskToken, waiting ? 'REOPENED' : outcome); // REOPENED: the lifecycle queues the rest again
+      // REOPENED: the lifecycle queues the rest again. RECHECK: it waits waitS real seconds, then runs the re-check step.
+      if (!waiting && refusal?.recheckAt) await resume(spot.taskToken, 'RECHECK', { waitS: refusal.waitS });
+      else await resume(spot.taskToken, waiting ? 'REOPENED' : outcome);
       return changed(event, { spotId, vanId, shelterIds: plan.map((s) => s.id) });
     }
   }
@@ -541,6 +581,28 @@ async function reassign(spotId: string): Promise<Change> {
   return r === 'ok' ? changed(event, { spotId, vanId }) : fail('NOT_OFFERED');
 }
 
+/**
+ * The re-check (§4.5): the declined spot opens again with no van and no held bed, so the dispatcher holds a bed and
+ * offers it like a new case. NOT_OPEN if it is no longer waiting for one (the lifecycle then ends).
+ */
+async function recheck(spotId: string): Promise<Change> {
+  const spot = await get(T.spot, spotId);
+  if (!spot || spot.status !== 'declined' || !spot.recheckAt) return fail('NOT_OPEN');
+  const t = await clockNow(spot.night as string);
+  const event = newEvent(spot.night as string, t, 'recheck', SF, `Re-check at ${spot.place}: a van goes back to ask again. A second refusal is final for the night.`,
+    { spotId, synthetic: spot.synthetic });
+  const groups = (spot.groups as Group[]).map((g) => ({ ...g, heldBeds: 0, holdShelterId: undefined })); // undefined is dropped on write
+  const r = await transact([
+    { Update: { TableName: T.spot, Key: { id: spotId }, ConditionExpression: 'version = :v AND #s = :declined',
+      UpdateExpression: 'SET #s = :open, alert = :none, statusLine = :line, groups = :groups, version = version + :one, updatedAt = :t REMOVE recheckAt, vanId, offeredAt, acceptedAt, pickedAt, taskToken',
+      ExpressionAttributeNames: S,
+      ExpressionAttributeValues: { ':v': spot.version, ':declined': 'declined', ':open': 'open', ':none': 'none', ':line': 'Re-check: a van is coming back to ask again.',
+        ':groups': groups, ':one': 1, ':t': t } } },
+    { Put: { TableName: T.event, Item: event } },
+  ]);
+  return r === 'ok' ? changed(event, { spotId }) : fail('NOT_OPEN');
+}
+
 /** Park the token on the spot; recordOutcome resumes it. */
 async function awaitOutcome(spotId: string, token?: string): Promise<Change> {
   try {
@@ -556,7 +618,7 @@ async function awaitOutcome(spotId: string, token?: string): Promise<Change> {
 }
 
 const STEPS: Record<string, (spotId: string, token?: string) => Promise<Change>> = {
-  queue: (id, tok) => park(id, tok, false), red: (id, tok) => park(id, tok, true), await_accept: awaitAccept, remind, reassign, await_outcome: awaitOutcome,
+  queue: (id, tok) => park(id, tok, false), red: (id, tok) => park(id, tok, true), await_accept: awaitAccept, remind, reassign, await_outcome: awaitOutcome, recheck,
 };
 
 /** Any answer other than OK resumes the waiting task at once (OFFERED, ACCEPTED, NOT_OFFERED, ...), so an execution never hangs. */
@@ -811,11 +873,10 @@ export async function ingest(report: Report, t: string): Promise<{ spotId: strin
 }
 
 export type ReporterStatus = { statusLine: string; done: boolean; updatedAt: string };
-// shortcut: 'declined' counts as done until the refusal re-check (§4.5) lands; then only a final refusal does.
 const CLOSED = new Set(['inside', 'empty', 'declined']);
-/** Only what the reporter may see: never the place, other people, van or shelter. */
+/** Only what the reporter may see: never the place, other people, van or shelter. A refusal with a re-check due isn't done. */
 export const reporterStatus = (spot: Item): ReporterStatus =>
-  ({ statusLine: spot.statusLine as string, done: CLOSED.has(spot.status as string), updatedAt: (spot.updatedAt ?? spot.createdAt) as string });
+  ({ statusLine: spot.statusLine as string, done: CLOSED.has(spot.status as string) && !spot.recheckAt, updatedAt: (spot.updatedAt ?? spot.createdAt) as string });
 
 /**
  * The reporter's status (§4.6, shared/api.md getStatus); null for an unknown token.

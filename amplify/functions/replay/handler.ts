@@ -24,7 +24,7 @@ export const DEMO_NOT_ALLOWED = 'DEMO_NOT_ALLOWED';
 // ladder's amber comes 2 s after an offer (reassignment 1 s later), so the crews must look at least every 0.5 s.
 export const TICK_MS = 500;
 export const ACCEPT_AFTER_MIN = 1; // replay minutes before a crew accepts an offer
-// shortcut: fixed drive and handover times, no route; every crew records `inside` (no refusals) until the refusal re-check lands.
+// shortcut: fixed drive and handover times, no route.
 export const ARRIVE_AFTER_MIN = 10; // replay minutes from accepting to the pickup (drive to the spot)
 export const INSIDE_AFTER_MIN = 5; // replay minutes from the pickup to `inside` (drive to the shelter + handover)
 const MIN_SCALE = 1 / 120, MAX_SCALE = 1;
@@ -61,7 +61,7 @@ export function silentAt(script: readonly ScriptEvent[], vanId: string, ms: numb
   return silent;
 }
 
-export type CrewMove = { kind: 'accept' | 'inside'; spotId: string; vanId: string } | { kind: 'pickup'; spotId: string; vanId: string; counts: number[] }
+export type CrewMove = { kind: 'accept' | 'inside' | 'refuse'; spotId: string; vanId: string } | { kind: 'pickup'; spotId: string; vanId: string; counts: number[] }
   | { kind: 'recover'; vanId: string };
 
 /**
@@ -81,11 +81,20 @@ export function crewCounts(groups: { count: number; reportIds?: string[] }[], ow
   });
   return out.some((n) => n > 0) ? out : groups.map((g) => g.count); // nobody at all can't happen within one spot; never send all-zero
 }
+/**
+ * Does the crew meet a refusal? Everyone the generator put behind the spot's reports refuses (a whole-spot "no", which is
+ * what recordOutcome records). shortcut: a spot where only some refuse is picked up whole; /core lets the others ride.
+ */
+export function crewRefuses(groups: { reportIds?: string[] }[], ownerOf: Map<string, TrueGroup>): boolean {
+  const owners = groups.flatMap((g) => (g.reportIds ?? []).map((id) => ownerOf.get(id.split(':').pop()!))).filter((p): p is TrueGroup => !!p);
+  return owners.length > 0 && owners.every((p) => p.refuses);
+}
 const reported = (spot: Item) => (spot.groups as { count: number }[]).map((g) => g.count);
 /**
  * The crews of a Live replay: accept an offer after ACCEPT_AFTER_MIN; on arrival (ARRIVE_AFTER_MIN after accepting)
  * record the pickup with the counts they really find (`counts`: crewCounts in the feeder); report `inside`
- * INSIDE_AFTER_MIN after the pickup. A silent van accepts no new offer (as in /core) but finishes the job it has, so the real escalation
+ * INSIDE_AFTER_MIN after the pickup. Where the people refuse (`refuses`), the crew records `refused` on arrival instead,
+ * once: at the re-check (the spot has `refusals`) they accept, as in /core. A silent van accepts no new offer (as in /core) but finishes the job it has, so the real escalation
  * ladder (amber, reassign, blocked) plays out on its next offer. 'recover': a van blocked while the script did NOT
  * silence it (a false escalation) gets "I'm available" from its stand-in crew; the feeder logs each one.
  */
@@ -96,7 +105,7 @@ export const pickupAnswer = (code: string | undefined): 'ok' | 'drop' | 'warn' =
 export const skipDropped = (moves: CrewMove[], dropped: Set<string>) => moves.filter((m) => !(m.kind === 'pickup' && dropped.has(m.spotId)));
 
 export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, silent: (vanId: string) => boolean,
-  counts: (spot: Item) => number[] = reported): CrewMove[] {
+  counts: (spot: Item) => number[] = reported, refuses: (spot: Item) => boolean = () => false): CrewMove[] {
   const out: CrewMove[] = [];
   for (const v of vans) {
     const vanId = v.id as string;
@@ -107,7 +116,7 @@ export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, si
     if (v.status === 'offered' && spot.status === 'offered' && spot.vanId === vanId && !silent(vanId) && since(spot.offeredAt) >= ACCEPT_AFTER_MIN) {
       out.push({ kind: 'accept', spotId: spot.id as string, vanId });
     } else if (v.status === 'toSpot' && spot.status === 'assigned' && spot.vanId === vanId && since(spot.acceptedAt) >= ARRIVE_AFTER_MIN) {
-      out.push({ kind: 'pickup', spotId: spot.id as string, vanId, counts: counts(spot) });
+      out.push(refuses(spot) && !spot.refusals ? { kind: 'refuse', spotId: spot.id as string, vanId } : { kind: 'pickup', spotId: spot.id as string, vanId, counts: counts(spot) });
     } else if (v.status === 'toShelter' && spot.status === 'picked' && spot.vanId === vanId && since(spot.pickedAt) >= INSIDE_AFTER_MIN) {
       out.push({ kind: 'inside', spotId: spot.id as string, vanId });
     }
@@ -239,6 +248,7 @@ export async function getReplay(): Promise<RunResult | null> {
 
 const ACCEPT = `mutation A($spotId: ID!, $vanId: ID!) { acceptOffer(spotId: $spotId, vanId: $vanId) { ${CHANGE} } }`;
 const INSIDE = `mutation O($spotId: ID!) { recordOutcome(spotId: $spotId, outcome: inside) { ${CHANGE} } }`;
+const REFUSED = `mutation R($spotId: ID!) { recordOutcome(spotId: $spotId, outcome: refused) { ${CHANGE} } }`;
 const PICKUP = `mutation P($spotId: ID!, $vanId: ID!, $counts: [Int!]!) { recordPickup(spotId: $spotId, vanId: $vanId, actualCounts: $counts) { ${CHANGE} } }`;
 const VAN_AVAILABLE = `mutation V($vanId: ID!) { vanAvailable(vanId: $vanId) { ${CHANGE} } }`;
 const DESK_NOTICE = `mutation N($night: String!, $text: String!) { deskNotice(night: $night, text: $text) { ${CHANGE} } }`;
@@ -285,7 +295,8 @@ export async function feed(night: string): Promise<void> {
       scan(T.spot, { expr: 'night = :n', values: { ':n': night } }),
     ]);
     const moves = skipDropped(crewMoves(standIns(vans, run!.humanVan), new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms),
-      (spot) => crewCounts(spot.groups as { count: number; reportIds?: string[] }[], ownerOf)), dropped);
+      (spot) => crewCounts(spot.groups as { count: number; reportIds?: string[] }[], ownerOf),
+      (spot) => crewRefuses(spot.groups as { reportIds?: string[] }[], ownerOf)), dropped);
     const fresh = new Set(newRecoveries(vans, moves.filter((m) => m.kind === 'recover').map((m) => m.vanId), noticed));
     await Promise.all(moves.map(async (m) => {
       const fail = (x: unknown) => console.warn(m.kind, m.vanId, JSON.stringify(x).slice(0, 300));
@@ -304,7 +315,7 @@ export async function feed(night: string): Promise<void> {
         else if (answer === 'warn') fail(r.data?.recordPickup);
       } else {
         await gql.graphql(m.kind === 'accept' ? { query: ACCEPT, variables: { spotId: m.spotId, vanId: m.vanId } }
-          : { query: INSIDE, variables: { spotId: m.spotId } }).catch(fail);
+          : { query: m.kind === 'refuse' ? REFUSED : INSIDE, variables: { spotId: m.spotId } }).catch(fail);
       }
     }));
 

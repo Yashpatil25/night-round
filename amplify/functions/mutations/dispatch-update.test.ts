@@ -60,7 +60,7 @@ test('only the dispatcher offers: no lifecycle step can, and two offers from the
   const chain = caseLifecycleChain(stack, LambdaFn.fromFunctionArn(stack, 'Fn', 'arn:aws:lambda:ap-southeast-2:123456789012:function:x'));
   const states = Object.values((new StateGraph(chain.startState, 't').toGraphJson() as { States: Record<string, { Parameters?: { step?: string; Payload?: { step?: string } } }> }).States);
   const steps = new Set(states.map((s) => s.Parameters?.Payload?.step ?? s.Parameters?.step).filter(Boolean));
-  assert.deepEqual([...steps].sort(), ['await_accept', 'await_outcome', 'plan', 'queue', 'reassign', 'red', 'remind'], 'no offer step in the lifecycle');
+  assert.deepEqual([...steps].sort(), ['await_accept', 'await_outcome', 'plan', 'queue', 'reassign', 'recheck', 'red', 'remind'], 'no offer step in the lifecycle'); // recheck only reopens
   assert.equal((await caseStep('S1', 'offer')).code, 'BAD_STEP', 'caseStep has no way to offer');
   // An offer needs the version the dispatcher read AND an open spot, and bumps the version: the second writer's condition fails.
   const p: DispatchPlan = { version: 3, risk: {}, groups: [], alert: 'none', offer: { vanId: 'VA', vanVersion: 5, etaMin: 4 } };
