@@ -157,6 +157,8 @@ const FREE_VAN = `mutation F($vanId: ID!, $night: String!) { freeVan(vanId: $van
 async function freeVans(run: ReplayRun): Promise<void> {
   const gql = await appsync();
   await Promise.all(run.vans.map((vanId) => gql.graphql({ query: FREE_VAN, variables: { vanId, night: run.night } })
+    // An answer isn't thrown, so log the ones worth a look (CONFLICT: a real case holds or blocked the van). ALREADY_DONE is the normal idle van.
+    .then((r) => { const code = (r as { data?: { freeVan?: { code?: string } } }).data?.freeVan?.code; if (code !== 'OK' && code !== 'ALREADY_DONE') console.warn('freeVan', vanId, code); })
     .catch((x) => console.warn('freeVan', vanId, JSON.stringify(x).slice(0, 300)))));
 }
 
