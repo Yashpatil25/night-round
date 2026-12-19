@@ -24,6 +24,8 @@ const backend = defineBackend({ auth, data, mutations, simulate, lifecycle, case
 
 // R1: every resource in every nested stack carries project=winter-hacks.
 Tags.of(backend.stack).add('project', 'winter-hacks');
+// No self sign-up: only the team creates accounts (admin-create-user), so a stranger can't add users or monthly active users.
+backend.auth.resources.cfnResources.cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: true };
 
 // The mutations Lambda writes the model tables directly (conditional transactions).
 const tables = backend.data.resources.tables;
