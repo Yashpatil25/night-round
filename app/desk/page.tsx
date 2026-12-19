@@ -38,6 +38,7 @@ const CODE_TEXT: Record<string, string> = {
   NOT_OFFERED: 'it is no longer waiting for that van',
   NOT_BLOCKED: 'the van is not blocked',
   DEMO_SYNTHETIC_ONLY: 'demo accounts can act only on the Live replay’s synthetic cases',
+  REAL_CASES_ACTIVE: 'A real case is still open. Close it before starting a replay.',
 };
 const hhmm = (t: string) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
 const free = (s: Shelter) => Math.max(0, s.capacity - s.lastNightOccupied - s.held - s.checkedIn);
@@ -99,7 +100,8 @@ export default function Desk() {
       setVans((p) => vs.reduce((acc, v) => upsert(acc, v), p));
       setShelters((p) => mergeShelters(p, sh));
       addEvents(ev.data);
-      setStopped(replayStopped(n, run ? run.data?.night : n));
+      // getReplay failed: keep the stopped state as it was, so a running replay is never shown as stopped on an error.
+      if (!run?.errors?.length) setStopped(replayStopped(n, run ? run.data?.night : n));
     } catch (e) {
       setMessage(`Could not load the night: ${e instanceof Error ? e.message : String(e)}`);
     }
