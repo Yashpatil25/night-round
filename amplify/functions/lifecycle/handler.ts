@@ -22,6 +22,15 @@ export function plan(riskTotal: number, timeScale: number) {
   };
 }
 
+// Live replay "human van": a person plays that van, so each offer to it waits at least HUMAN_MIN_S real seconds before
+// amber, and again before reassignment, whatever the timeScale. Only offers to a run's humanVan use it; every other case
+// keeps plan() unchanged.
+export const HUMAN_MIN_S = 20;
+export function humanWaits(riskTotal: number, timeScale: number) {
+  const t = plan(riskTotal, timeScale);
+  return { offer: Math.max(HUMAN_MIN_S, t.offer), remind: Math.max(HUMAN_MIN_S, t.remind) };
+}
+
 // Every field of Change: AppSync pushes only the fields the mutation selected, so subscribers would get nulls otherwise.
 export const CHANGE = `ok code
   spot { id night lat lng place groups { category count elderly reportIds holdShelterId heldBeds } risk { total who cold wait extra injured }

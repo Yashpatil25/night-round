@@ -37,6 +37,15 @@ export function badStart(date: unknown, seed: unknown, timeScale: unknown): stri
   return null;
 }
 
+/** startReplay's humanVan: absent, or one of the night's vans. The error code, or null. */
+export function badHumanVan(humanVan: unknown, vans: readonly string[]): string | null {
+  return humanVan == null || (typeof humanVan === 'string' && vans.includes(humanVan)) ? null : 'BAD_VAN';
+}
+
+/** The human van gets no stand-in crew: its moves and its scripted silence are left to the person playing it. */
+export const standIns = <T extends { id?: unknown }>(vans: readonly T[], humanVan?: string) => vans.filter((v) => v.id !== humanVan);
+export const scriptFor = (script: readonly ScriptEvent[], humanVan?: string) => script.filter((e) => e.vanId !== humanVan);
+
 /** A generated report as the replay night's report: unique ids per run, a status token, always synthetic. */
 export function replayReport(r: Report, night: string): Report {
   return { ...r, id: `${night}:${r.id.split(':').pop()}`, night, statusToken: randomBytes(16).toString('base64url'), synthetic: true };
@@ -158,21 +167,24 @@ async function stopExecutions(night: string): Promise<number> {
   return stopped;
 }
 
-export async function startReplay(a: { date?: unknown; seed?: unknown; timeScale?: unknown }): Promise<RunResult> {
+export async function startReplay(a: { date?: unknown; seed?: unknown; timeScale?: unknown; humanVan?: unknown }): Promise<RunResult> {
   const timeScale = a.timeScale ?? 1 / 60;
   const bad = badStart(a.date, a.seed, timeScale);
   if (bad) return { ok: false, code: bad };
   const date = a.date as string, seed = a.seed as number;
+  const gen = generateNight(seed, { date });
+  const badVan = badHumanVan(a.humanVan, gen.vans.map((v) => v.id));
+  if (badVan) return { ok: false, code: badVan };
+  const humanVan = typeof a.humanVan === 'string' ? a.humanVan : undefined;
   // Checked before the night counter, so a refused start doesn't use up a night number. The conditional Put below is
   // still the real guard (two starts at the same moment: one gets ALREADY_RUNNING there, after taking a number).
   if (running(await getRun())) return { ok: false, code: 'ALREADY_RUNNING' };
   const n = (await db.send(new UpdateCommand({ TableName: T.run, Key: { key: 'replay#count' }, UpdateExpression: 'ADD n :one',
     ExpressionAttributeValues: { ':one': 1 }, ReturnValues: 'UPDATED_NEW' }))).Attributes!.n as number;
   const night = `replay-${date}-s${seed}-${n}`;
-  const gen = generateNight(seed, { date });
   const now = Date.now();
   const run: ReplayRun = { night, date, seed, timeScale: timeScale as number, reports: gen.reports.length, vans: gen.vans.map((v) => v.id),
-    startedAt: new Date(now).toISOString(), nightStart: nightStartOf(date), endsAt: new Date(now + NIGHT_MIN * 60e3 * (timeScale as number)).toISOString(), sent: 0, scriptSent: 0 };
+    startedAt: new Date(now).toISOString(), nightStart: nightStartOf(date), endsAt: new Date(now + NIGHT_MIN * 60e3 * (timeScale as number)).toISOString(), sent: 0, scriptSent: 0, ...(humanVan ? { humanVan } : {}) };
   try { // one replay at a time
     await db.send(new PutCommand({ TableName: T.run, Item: { key: RUN_KEY, ...run },
       ConditionExpression: 'attribute_not_exists(#k) OR attribute_exists(stoppedAt) OR endsAt < :now',
@@ -227,7 +239,7 @@ export async function feed(night: string): Promise<void> {
   if (!run || run.night !== night) return;
   const gen = generateNight(run.seed, { date: run.date }); // seeded: the same night every time, so nothing to store
   const reports = [...gen.reports].sort((a, b) => a.t.localeCompare(b.t));
-  const script = [...gen.script].sort((a, b) => a.t.localeCompare(b.t));
+  const script = scriptFor(gen.script, run.humanVan).sort((a, b) => a.t.localeCompare(b.t));
   const ownerOf = new Map(gen.truth.flatMap((p) => p.reportIds.map((id) => [id.split(':').pop()!, p] as const))); // report-N → the real person
   const gql = await appsync();
   let sent = run.sent ?? 0, scriptSent = run.scriptSent ?? 0;
@@ -261,7 +273,7 @@ export async function feed(night: string): Promise<void> {
       scan(T.van).then((vs) => vs.filter((v) => run!.vans.includes(v.id as string))),
       scan(T.spot, { expr: 'night = :n', values: { ':n': night } }),
     ]);
-    const moves = skipDropped(crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms),
+    const moves = skipDropped(crewMoves(standIns(vans, run!.humanVan), new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms),
       (spot) => crewCounts(spot.groups as { count: number; reportIds?: string[] }[], ownerOf)), dropped);
     const fresh = new Set(newRecoveries(vans, moves.filter((m) => m.kind === 'recover').map((m) => m.vanId), noticed));
     await Promise.all(moves.map(async (m) => {

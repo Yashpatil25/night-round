@@ -107,7 +107,7 @@ splitGroup(spotId: ID!, groupIndex: Int): Change
 
 ### startReplay / stopReplay / getReplay (live): `/desk` Live replay
 ```graphql
-startReplay(date: AWSDate!, seed: Int!, timeScale: Float): ReplayRun
+startReplay(date: AWSDate!, seed: Int!, timeScale: Float, humanVan: ID): ReplayRun
 stopReplay: ReplayRun
 getReplay: ReplayRun                # null when no replay is running
 type ReplayRun {
@@ -115,7 +115,8 @@ type ReplayRun {
   night: String,                    # opaque key for this run, e.g. "replay-2026-01-06-s7-3": use it with listEventByNightAndT
   date: AWSDate, seed: Int, timeScale: Float,
   reports: Int,                     # synthetic reports this run will send
-  startedAt: AWSDateTime, endsAt: AWSDateTime, stoppedAt: AWSDateTime
+  startedAt: AWSDateTime, endsAt: AWSDateTime, stoppedAt: AWSDateTime,
+  humanVan: ID                      # the van a person plays in this run, or null
 }
 ```
 - `date`: one of the fixed nights (`2026-01-06`, `2026-01-08`, `2026-01-12`); `seed`: 1–20; `timeScale`: 1/120–1, default 1/60 (22:00–04:00 plays in 6 minutes).
@@ -123,9 +124,10 @@ type ReplayRun {
 - **Replay clock:** every timestamp written for the run's night (reports, events, `offeredAt`) is that night's own time: 22:00 at the start, running 1/`timeScale` times faster than real time. So the 30-min merge window, risk waits and `listEventByNightAndT` order read as on the real night, and the lifecycle's waits (real seconds × `timeScale`) match it.
 - **Starts clean:** vans `van-A`, `van-B`, `van-C` idle at their start points, and **every shelter's `held` and `checkedIn` back to 0** (shelter counts are shared by all nights; while a replay runs, real reports share its vans and beds). **The reset is for demo data only: it must never run against production shelter data with real cases**, so only team (non-demo) desk accounts may call `startReplay` and `stopReplay` (`getReplay` is open to every desk account).
 - **Crews:** scripted stand-ins accept each offer after 1 replay-minute, record the pickup (`recordPickup`) 10 replay-minutes after accepting with the counts they really find (the generator's truth, so the scripted family of 3 is 2), and report `inside` 5 replay-minutes after the pickup (no refusals yet). If no group got a bed, the pickup reopens the case and frees the van instead (see `recordPickup`). Van B is silent 23:25–00:10: it finishes the job it has but accepts no new offer, so the real ladder plays out on its next one: amber, reassignment, blocked, then "I'm available". The crews check every 0.5 s, inside the running feeder. If a van the script didn't silence ends up blocked anyway (a false escalation), its stand-in crew taps "I'm available" and the desk log shows a `notice` "Stand-in recovery: …" for it, once per block (the crew keeps tapping until it works). A signed-in van or desk user can still act first.
+- **Human van (optional `humanVan`, e.g. `van-A`; the video uses `van-A`):** one of the run's vans, played by a person on a phone (`/van` signed in as that van) or by the desk. Its stand-in crew does nothing: no accept, pickup, outcome or "I'm available", and the script's silence for it is dropped (so pick `van-A` or `van-C` to keep Van B's scripted escalation). **Each offer to it waits in real seconds, whatever `timeScale`:** amber after max(3 min × `timeScale`, 20 s), reassignment a further max(5 or 10 min × `timeScale`, 20 s) later, so a person has at least 40 s to accept (or the desk to mark "accepted by phone"). On the replay clock those waits look long (20 s is 20 replay-minutes at 1/60). Every other van, and every run without `humanVan`, keeps the scaled ladder exactly as before.
 - Each run gets a new `night` key, so a second run never mixes with an earlier one. Old runs' rows stay (filtered out by `night`).
 - `stopReplay` stops sending reports and stops the run's open case executions; rows stay for the desk to read. At 04:00 replay time (`endsAt`) the run ends by itself the same way, without `stopReplay`.
-- **Codes:** `OK` · `DEMO_NOT_ALLOWED` (`startReplay` / `stopReplay` from a demo account; judges use `/replay`) · `ALREADY_RUNNING` (one replay at a time: `stopReplay` first) · `BAD_NIGHT` (date or seed not in the fixed set; timeScale out of range) · `NOT_RUNNING` (`stopReplay` with nothing running).
+- **Codes:** `OK` · `DEMO_NOT_ALLOWED` (`startReplay` / `stopReplay` from a demo account; judges use `/replay`) · `ALREADY_RUNNING` (one replay at a time: `stopReplay` first) · `BAD_VAN` (`humanVan` is not one of the run's vans) · `BAD_NIGHT` (date or seed not in the fixed set; timeScale out of range) · `NOT_RUNNING` (`stopReplay` with nothing running).
 - **Cost:** a full run is a few hundred Step Functions transitions (the free tier is 4,000 a month): run full replays sparingly; `/replay` (simulateNight) is the cheap path.
 - **Auth:** `desk` group.
 

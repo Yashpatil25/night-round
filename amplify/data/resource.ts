@@ -320,10 +320,11 @@ export const schema = a.schema({
   ReplayRun: a.customType({
     ok: a.boolean().required(), code: a.string().required(), night: a.string(), date: a.date(), seed: a.integer(), timeScale: a.float(),
     reports: a.integer(), startedAt: a.datetime(), endsAt: a.datetime(), stoppedAt: a.datetime(),
+    humanVan: a.id(), // a van played by a person in this run (shared/api.md), or null
   }),
   startReplay: a
     .mutation()
-    .arguments({ date: a.date().required(), seed: a.integer().required(), timeScale: a.float() })
+    .arguments({ date: a.date().required(), seed: a.integer().required(), timeScale: a.float(), humanVan: a.id() })
     .returns(a.ref('ReplayRun'))
     .handler(a.handler.function(replay))
     .authorization((allow) => [allow.groups(['desk'])]),

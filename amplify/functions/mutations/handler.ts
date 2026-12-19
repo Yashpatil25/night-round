@@ -8,8 +8,8 @@ import { addReport, FIRST_STATUS_LINE, splitGroup as coreSplitGroup, type MergeR
 import type { NightState } from '../../../core/src/state';
 import type { Category, Report, Shelter, Spot } from '../../../shared/types';
 import { isDemo } from '../demo';
-import { appsync, CHANGE } from '../lifecycle/handler';
-import { currentRun, isReplayNight, nowFor, running } from '../replay/run';
+import { appsync, CHANGE, humanWaits } from '../lifecycle/handler';
+import { currentRun, isReplayNight, nowFor, running, type ReplayRun } from '../replay/run';
 import { planHolds, planOutcome, type HoldGroup, type ShelterBeds } from './beds';
 
 // Every write is a DynamoDB transaction with conditions, so concurrent callers can't break the rules:
@@ -396,11 +396,19 @@ export async function splitGroup(spotId: string, groupIndex?: number | null): Pr
 
 // ---- Case lifecycle steps, called only by the Step Functions task Lambda (IAM), so every step reaches onChange.
 
+/**
+ * What an offer tells the waiting case. An offer to the running Live replay's human van carries that van's own waits
+ * (OFFERED_HUMAN, at least 20 real seconds each); every other offer is plain OFFERED, exactly as before.
+ */
+export function offerResult(vanId: string, night: string, riskTotal: number, run: ReplayRun | undefined): { result: string; wait?: { offer: number; remind: number } } {
+  return running(run) && run.humanVan === vanId && run.night === night ? { result: 'OFFERED_HUMAN', wait: humanWaits(riskTotal, run.timeScale) } : { result: 'OFFERED' };
+}
+
 /** Resume a waiting Step Functions task. A token that already timed out or finished is fine: the execution has moved on. */
-async function resume(token: unknown, result: string) {
+async function resume(token: unknown, result: string, extra: Record<string, unknown> = {}) {
   if (typeof token !== 'string') return;
   try {
-    await sfn.send(new SendTaskSuccessCommand({ taskToken: token, output: JSON.stringify({ result }) }));
+    await sfn.send(new SendTaskSuccessCommand({ taskToken: token, output: JSON.stringify({ result, ...extra }) }));
   } catch (e) {
     console.warn('resume skipped:', (e as Error).name); // the write already happened; the execution self-corrects on its next timeout
   }
@@ -597,7 +605,11 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
       if (vanId && (await get(T.spot, spotId))?.taskToken !== spot.taskToken) continue; // a task parked its token: retry with it
       return fail('CONFLICT');
     }
-    if (vanId) await resume(token, 'OFFERED');
+    if (vanId) {
+      // Only replay nights can have a human van; live nights skip the run read.
+      const o = offerResult(vanId, spot.night as string, (p.risk as { total: number }).total, isReplayNight(spot.night as string) ? await currentRun(db, T.counter) : undefined);
+      await resume(token, o.result, o.wait ? { wait: o.wait } : {});
+    }
     return event ? changed(event, { spotId, vanId, shelterIds: held.map((s) => s.id) }) : { ...(await changed({}, { spotId })), event: undefined };
   }
   return fail('CONFLICT');
