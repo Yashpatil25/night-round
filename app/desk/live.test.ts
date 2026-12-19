@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nightOf as serverNightOf } from '../../amplify/functions/mutations/handler';
-import { mergeShelters, nightOf, upsert, useful } from './live';
+import { mergeShelters, nightOf, replayStopped, upsert, useful } from './live';
 
 test('nightOf matches the server', () => {
   for (const t of ['2026-12-19T06:29:59Z', '2026-12-19T06:30:00Z', '2026-12-19T18:00:00Z', '2026-12-18T22:30:00Z', '2026-01-06T16:30:00Z']) {
@@ -16,6 +16,13 @@ test('upsert keeps the newer version', () => {
   assert.equal(upsert(rows, { id: 's1', version: 2, status: 'open' }).s1.status, 'offered');
   assert.equal(upsert(rows, { id: 's1', version: 4, status: 'assigned' }).s1.status, 'assigned');
   assert.equal(upsert(rows, { id: 's2', version: 0, status: 'open' }).s2.status, 'open');
+});
+
+test('replayStopped: only a replay night that is not the running one', () => {
+  assert.equal(replayStopped('replay-2026-01-06-s7-10', null), true);
+  assert.equal(replayStopped('replay-2026-01-06-s7-10', 'replay-2026-01-06-s7-11'), true);
+  assert.equal(replayStopped('replay-2026-01-06-s7-10', 'replay-2026-01-06-s7-10'), false);
+  assert.equal(replayStopped('2026-12-19', null), false); // real nights are never "stopped"
 });
 
 test('useful ignores failed and empty Changes', () => {
