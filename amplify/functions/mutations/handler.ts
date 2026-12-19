@@ -8,8 +8,8 @@ import { addReport, FIRST_STATUS_LINE, splitGroup as coreSplitGroup, type MergeR
 import type { NightState } from '../../../core/src/state';
 import type { Category, Report, Shelter, Spot } from '../../../shared/types';
 import { isDemo } from '../demo';
-import { appsync, CHANGE } from '../lifecycle/handler';
-import { currentRun, isReplayNight, nowFor, running } from '../replay/run';
+import { appsync, CHANGE, humanWaits } from '../lifecycle/handler';
+import { currentRun, isReplayNight, nowFor, running, type ReplayRun } from '../replay/run';
 import { planHolds, planOutcome, type HoldGroup, type ShelterBeds } from './beds';
 
 // Every write is a DynamoDB transaction with conditions, so concurrent callers can't break the rules:
@@ -155,6 +155,47 @@ export function availableBy(id: Identity): string {
   return 'marked available';
 }
 
+/**
+ * The write that frees a Live replay's van when the run stops or ends: idle, nobody on board, no job, so no phone or desk
+ * shows a dead job. A van holding another night's spot (a real case) is left alone. Pure, for the test.
+ */
+/**
+ * Whether a stopped run may free this van: its job is on the run's night, or its block came from the run's night
+ * (reassign records blockedNight). A van blocked by a real case's escalation, or blocked before blockedNight existed,
+ * stays blocked until its crew or the desk taps "I'm available". An idle van with no job is the run's to reset.
+ */
+export function runOwnsVan(van: { status?: unknown; spotId?: unknown; blockedNight?: unknown }, night: string): boolean {
+  if (typeof van.spotId === 'string') return van.spotId.startsWith(`${night}:`);
+  return van.status === 'blocked' ? van.blockedNight === night : true;
+}
+
+/** The write for freeVan, conditional on the version runOwnsVan was checked against. */
+export function freeVanUpdate(vanId: string, version: number, t: string) {
+  return {
+    TableName: T.van,
+    Key: { id: vanId },
+    ConditionExpression: 'version = :v',
+    UpdateExpression: 'SET #s = :idle, onboard = :zero, version = version + :one, updatedAt = :t REMOVE spotId, blockedNight',
+    ExpressionAttributeNames: S,
+    ExpressionAttributeValues: { ':v': version, ':idle': 'idle', ':zero': 0, ':one': 1, ':t': t },
+  };
+}
+
+/** Backend only (replay Lambda): free one of a stopped run's vans, through AppSync so onChange pushes it to /van and /desk. */
+export async function freeVan(vanId: string, night: string, attempts = 3): Promise<Change> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const van = await get(T.van, vanId);
+    if (!van) return fail('NOT_FOUND');
+    if (van.status === 'idle' && !van.onboard && van.spotId == null) return fail('ALREADY_DONE'); // nothing to free, nothing to push
+    if (!runOwnsVan(van, night)) return fail('CONFLICT'); // a real case's job or escalation block: never the run's to end
+    const t = await clockNow(night);
+    const event = newEvent(night, t, 'van_freed', 'DynamoDB conditional write', `Van ${vanId} freed: the Live replay stopped, so its job ended with it.`, { vanId });
+    const r = await transact([{ Update: freeVanUpdate(vanId, van.version as number, t) }, { Put: { TableName: T.event, Item: event } }]);
+    if (r === 'ok') return changed(event, { vanId });
+  }
+  return fail('CONFLICT'); // the van kept changing: leave it as it is
+}
+
 export async function vanAvailable(vanId: string, by = 'crew tapped "I\'m available"'): Promise<Change> {
   // A van of the running Live replay reports on the replay's night and clock; any other on the wall-clock night.
   const run = await currentRun(db, T.counter);
@@ -167,7 +208,7 @@ export async function vanAvailable(vanId: string, by = 'crew tapped "I\'m availa
         TableName: T.van,
         Key: { id: vanId },
         ConditionExpression: '#s = :blocked',
-        UpdateExpression: 'SET #s = :idle, version = version + :one, updatedAt = :t',
+        UpdateExpression: 'SET #s = :idle, version = version + :one, updatedAt = :t REMOVE blockedNight',
         ExpressionAttributeNames: S,
         ExpressionAttributeValues: { ':blocked': 'blocked', ':idle': 'idle', ':one': 1, ':t': t },
       },
@@ -396,11 +437,25 @@ export async function splitGroup(spotId: string, groupIndex?: number | null): Pr
 
 // ---- Case lifecycle steps, called only by the Step Functions task Lambda (IAM), so every step reaches onChange.
 
+/**
+ * What an offer tells the waiting case. An offer to the running Live replay's human van carries that van's own waits
+ * (OFFERED_HUMAN, at least 20 real seconds each); every other offer is plain OFFERED, exactly as before.
+ */
+export function offerResult(vanId: string, night: string, riskTotal: number, run: ReplayRun | undefined): { result: string; wait?: { offer: number; remind: number } } {
+  return running(run) && run.humanVan === vanId && run.night === night ? { result: 'OFFERED_HUMAN', wait: humanWaits(riskTotal, run.timeScale) } : { result: 'OFFERED' };
+}
+
 /** Resume a waiting Step Functions task. A token that already timed out or finished is fine: the execution has moved on. */
-async function resume(token: unknown, result: string) {
+/** The answer for an offer to vanId, whichever path resumes the case (dispatchSpot, or a step that finds the case already
+ * offered). Only replay nights can have a human van; live nights skip the run read. */
+async function offerFor(vanId: unknown, night: string, riskTotal: number) {
+  return typeof vanId === 'string' ? offerResult(vanId, night, riskTotal, isReplayNight(night) ? await currentRun(db, T.counter) : undefined) : { result: 'OFFERED' };
+}
+
+async function resume(token: unknown, result: string, extra: Record<string, unknown> = {}) {
   if (typeof token !== 'string') return;
   try {
-    await sfn.send(new SendTaskSuccessCommand({ taskToken: token, output: JSON.stringify({ result }) }));
+    await sfn.send(new SendTaskSuccessCommand({ taskToken: token, output: JSON.stringify({ result, ...extra }) }));
   } catch (e) {
     console.warn('resume skipped:', (e as Error).name); // the write already happened; the execution self-corrects on its next timeout
   }
@@ -478,8 +533,9 @@ async function reassign(spotId: string): Promise<Change> {
       ExpressionAttributeNames: S,
       ExpressionAttributeValues: { ':offered': 'offered', ':van': vanId, ':open': 'open', ':none': 'none', ':one': 1, ':t': t } } },
     { Update: { TableName: T.van, Key: { id: vanId }, ConditionExpression: 'spotId = :spot',
-      UpdateExpression: 'SET #s = :blocked, version = version + :one, updatedAt = :t REMOVE spotId', ExpressionAttributeNames: S,
-      ExpressionAttributeValues: { ':spot': spotId, ':blocked': 'blocked', ':one': 1, ':t': t } } },
+      // blockedNight: which night's escalation blocked it, so stopping a Live replay never frees a van a real case blocked.
+      UpdateExpression: 'SET #s = :blocked, blockedNight = :night, version = version + :one, updatedAt = :t REMOVE spotId', ExpressionAttributeNames: S,
+      ExpressionAttributeValues: { ':spot': spotId, ':blocked': 'blocked', ':night': spot.night, ':one': 1, ':t': t } } },
     { Put: { TableName: T.event, Item: event } },
   ]);
   return r === 'ok' ? changed(event, { spotId, vanId }) : fail('NOT_OFFERED');
@@ -508,7 +564,12 @@ export async function caseStep(spotId: string, step: string, token?: string): Pr
   const run = STEPS[step];
   if (!run) return fail('BAD_STEP');
   const r = await run(spotId, token);
-  if (r.code !== 'OK') await resume(token, r.code);
+  if (r.code === 'OFFERED') {
+    // The dispatcher offered before this task parked its token (common at 1/60): same answer as dispatchSpot's resume.
+    const spot = await get(T.spot, spotId);
+    const o = await offerFor(spot?.vanId, (spot?.night as string) ?? '', ((spot?.risk as { total?: number } | undefined)?.total) ?? 0);
+    await resume(token, o.result, o.wait ? { wait: o.wait } : {});
+  } else if (r.code !== 'OK') await resume(token, r.code);
   return r;
 }
 
@@ -597,7 +658,10 @@ export async function dispatchSpot(spotId: string, p: DispatchPlan): Promise<Cha
       if (vanId && (await get(T.spot, spotId))?.taskToken !== spot.taskToken) continue; // a task parked its token: retry with it
       return fail('CONFLICT');
     }
-    if (vanId) await resume(token, 'OFFERED');
+    if (vanId) {
+      const o = await offerFor(vanId, spot.night as string, (p.risk as { total: number }).total);
+      await resume(token, o.result, o.wait ? { wait: o.wait } : {});
+    }
     return event ? changed(event, { spotId, vanId, shelterIds: held.map((s) => s.id) }) : { ...(await changed({}, { spotId })), event: undefined };
   }
   return fail('CONFLICT');
@@ -774,7 +838,7 @@ type Identity = { userArn?: string; cognitoIdentityPoolId?: string | null; cogni
 // Amplify's resolver puts fieldName at the top level (not AppSync's usual event.info.fieldName), and identity is $ctx.identity.
 type AmplifyEvent = { fieldName: string; arguments: Args; identity?: Identity };
 
-const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice', 'reportChange']);
+const BACKEND_ONLY = new Set(['caseStep', 'dispatchSpot', 'deskNotice', 'reportChange', 'freeVan']);
 
 // Spot actions a demo account may take only on synthetic spots. Every new spot mutation (recordPickup, splitGroup) goes here.
 const DEMO_SPOT_ACTIONS = new Set(['acceptOffer', 'operatorAcceptByPhone', 'recordOutcome', 'recordPickup', 'splitGroup']);
@@ -814,6 +878,7 @@ export const handler = async (event: AmplifyEvent): Promise<Change | ReportRecei
     case 'splitGroup': return splitGroup(a.spotId!, a.groupIndex);
     case 'caseStep': return caseStep(a.spotId!, a.step!, a.taskToken ?? undefined);
     case 'deskNotice': return deskNotice(a.night!, a.text!);
+    case 'freeVan': return freeVan(a.vanId!, a.night!);
     case 'submitReport': return submitReport(a as Record<string, unknown>, isPublicCaller(event.identity) || isDemo(event.identity)); // demo reports are capped like public ones
     case 'reportChange': return reportChange(a.spotId!, (a as { eventId?: string }).eventId!);
     case 'getStatus': return getStatus((a as { token?: string }).token!);

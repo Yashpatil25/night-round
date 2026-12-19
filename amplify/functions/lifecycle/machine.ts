@@ -32,9 +32,14 @@ export function caseLifecycleChain(scope: Construct, fn: IFunction): IChainable 
   const reassign = step('Reassign', 'reassign', false);
   const awaitOutcome = step('AwaitOutcome', 'await_outcome', true, '$.t.outcome');
 
+  // Live replay human van: the offer carries that van's own waits (at least 20 real s); copy them into $.t for this offer.
+  // Plan sets $.t again before the next Queue. Only OFFERED_HUMAN comes here, so every other case runs as before.
+  const humanWaits = new Pass(scope, 'HumanWaits', { parameters: { 'spotId.$': '$.spotId', 'timeScale.$': '$.timeScale', 'fails.$': '$.fails',
+    t: { 'offer.$': '$.r.wait.offer', 'remind.$': '$.r.wait.remind', 'noVan.$': '$.t.noVan', 'outcome.$': '$.t.outcome' } } }).next(awaitAccept);
   // Queue and Red resume with OFFERED (dispatcher), or at once with ACCEPTED / NOT_OPEN if the case already moved on.
   const routed = new Choice(scope, 'Offered?')
     .when(Condition.stringEquals('$.r.result', 'OFFERED'), awaitAccept)
+    .when(Condition.stringEquals('$.r.result', 'OFFERED_HUMAN'), humanWaits)
     .when(Condition.stringEquals('$.r.result', 'ACCEPTED'), awaitOutcome)
     .otherwise(done);
   planStep.next(queue);

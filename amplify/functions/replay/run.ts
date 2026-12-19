@@ -5,6 +5,7 @@ import weather from '../../../data/weather/replay-nights.json';
 export type ReplayRun = {
   night: string; date: string; seed: number; timeScale: number; reports: number; vans: string[];
   startedAt: string; nightStart: string; endsAt: string; stoppedAt?: string;
+  humanVan?: string; // a van played by a person (no stand-in crew, real-time offer waits); absent when every van has a stand-in
   sent?: number; scriptSent?: number; // the feeder's progress, so a re-invoked feeder carries on where it was
 };
 export const RUN_KEY = 'replay#current';
