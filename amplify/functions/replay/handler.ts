@@ -80,6 +80,12 @@ const reported = (spot: Item) => (spot.groups as { count: number }[]).map((g) =>
  * ladder (amber, reassign, blocked) plays out on its next offer. 'recover': a van blocked while the script did NOT
  * silence it (a false escalation) gets "I'm available" from its stand-in crew; the feeder logs each one.
  */
+/** A stand-in's recordPickup answer: NOT_ASSIGNED means someone else already handled the spot (a signed-in crew, the desk,
+ * a reassignment), so the pickup is dropped quietly and never retried; any other refusal is worth a log line. */
+export const pickupAnswer = (code: string | undefined): 'ok' | 'drop' | 'warn' => (code === 'OK' ? 'ok' : code === 'NOT_ASSIGNED' ? 'drop' : 'warn');
+/** The moves left once dropped pickups are taken out (a stale scan can still show the spot as assigned to that van). */
+export const skipDropped = (moves: CrewMove[], dropped: Set<string>) => moves.filter((m) => !(m.kind === 'pickup' && dropped.has(m.spotId)));
+
 export function crewMoves(vans: Item[], spots: Map<string, Item>, ms: number, silent: (vanId: string) => boolean,
   counts: (spot: Item) => number[] = reported): CrewMove[] {
   const out: CrewMove[] = [];
@@ -227,6 +233,7 @@ export async function feed(night: string): Promise<void> {
   let sent = run.sent ?? 0, scriptSent = run.scriptSent ?? 0;
   // shortcut: kept per invocation, so a van still blocked across the 14-min handover gets one more notice; fine for one demo night.
   const noticed = new Set<string>();
+  const dropped = new Set<string>(); // spots whose pickup came back NOT_ASSIGNED: never sent again
 
   while (true) {
     const tickStart = Date.now();
@@ -254,8 +261,8 @@ export async function feed(night: string): Promise<void> {
       scan(T.van).then((vs) => vs.filter((v) => run!.vans.includes(v.id as string))),
       scan(T.spot, { expr: 'night = :n', values: { ':n': night } }),
     ]);
-    const moves = crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms),
-      (spot) => crewCounts(spot.groups as { count: number; reportIds?: string[] }[], ownerOf));
+    const moves = skipDropped(crewMoves(vans, new Map(spots.map((s) => [s.id as string, s])), ms, (id) => silentAt(script, id, ms),
+      (spot) => crewCounts(spot.groups as { count: number; reportIds?: string[] }[], ownerOf)), dropped);
     const fresh = new Set(newRecoveries(vans, moves.filter((m) => m.kind === 'recover').map((m) => m.vanId), noticed));
     await Promise.all(moves.map(async (m) => {
       const fail = (x: unknown) => console.warn(m.kind, m.vanId, JSON.stringify(x).slice(0, 300));
@@ -265,9 +272,15 @@ export async function feed(night: string): Promise<void> {
           await gql.graphql({ query: DESK_NOTICE, variables: { night, text: `Stand-in recovery: ${m.vanId} was blocked though the script didn't silence it; its stand-in crew tapped "I'm available".` } }).catch(fail);
         }
         await gql.graphql({ query: VAN_AVAILABLE, variables: { vanId: m.vanId } }).catch(fail); // retried every tick until it works
+      } else if (m.kind === 'pickup') {
+        const r = (await gql.graphql({ query: PICKUP, variables: { spotId: m.spotId, vanId: m.vanId, counts: m.counts } }).catch(fail)) as
+          { data?: { recordPickup?: { code?: string } } } | undefined;
+        if (!r) return; // already logged by fail
+        const answer = pickupAnswer(r.data?.recordPickup?.code);
+        if (answer === 'drop') dropped.add(m.spotId);
+        else if (answer === 'warn') fail(r.data?.recordPickup);
       } else {
         await gql.graphql(m.kind === 'accept' ? { query: ACCEPT, variables: { spotId: m.spotId, vanId: m.vanId } }
-          : m.kind === 'pickup' ? { query: PICKUP, variables: { spotId: m.spotId, vanId: m.vanId, counts: m.counts } }
           : { query: INSIDE, variables: { spotId: m.spotId } }).catch(fail);
       }
     }));

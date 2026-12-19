@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateNight } from '../../../core/src/generate';
 import { FIXED_NIGHTS } from '../simulate/contract';
-import { ACCEPT_AFTER_MIN, ARRIVE_AFTER_MIN, badStart, crewCounts, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, newRecoveries, replayReport, silentAt, TICK_MS } from './handler';
+import { ACCEPT_AFTER_MIN, ARRIVE_AFTER_MIN, badStart, crewCounts, crewMoves, DEMO_NOT_ALLOWED, feedStep, handler, INSIDE_AFTER_MIN, newRecoveries, pickupAnswer, replayReport, silentAt, skipDropped, TICK_MS } from './handler';
 import { plan } from '../lifecycle/handler';
 import { archivedTempC, clockMs, NIGHT_MIN, nightStartOf, running, timeFor, timeScaleFor, type ReplayRun } from './run';
 
@@ -181,4 +181,18 @@ test('feedStep: the run ends by itself at endsAt (04:00 replay time) whether or 
   assert.equal(feedStep({ ...run, stoppedAt: new Date(real(30)).toISOString() }, run.night, real(31)), 'exit', 'stopReplay already stopped the cases');
   assert.equal(feedStep(run, 'replay-2026-01-06-s7-2', real(10)), 'exit', 'a newer run replaced this one');
   assert.equal(feedStep(undefined, run.night, real(10)), 'exit');
+});
+
+test('stand-in pickup answered NOT_ASSIGNED (someone else handled the spot): dropped quietly, never sent again', () => {
+  assert.equal(pickupAnswer('OK'), 'ok');
+  assert.equal(pickupAnswer('NOT_ASSIGNED'), 'drop', 'no retry, no log line');
+  for (const code of ['BAD_COUNTS', 'NO_BED', 'CONFLICT', 'DEMO_SYNTHETIC_ONLY', undefined]) assert.equal(pickupAnswer(code), 'warn', String(code));
+  const moves = [
+    { kind: 'pickup' as const, spotId: 's1', vanId: 'van-A', counts: [2] },
+    { kind: 'pickup' as const, spotId: 's2', vanId: 'van-B', counts: [1] },
+    { kind: 'inside' as const, spotId: 's1', vanId: 'van-A' },
+    { kind: 'recover' as const, vanId: 'van-C' },
+  ];
+  assert.deepEqual(skipDropped(moves, new Set(['s1'])), moves.slice(1), "only s1's pickup is skipped; its other moves and other spots still go");
+  assert.deepEqual(skipDropped(moves, new Set()), moves);
 });
