@@ -1,0 +1,26 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { nightOf as serverNightOf } from '../../amplify/functions/mutations/handler';
+import { nightOf, upsert, useful } from './live';
+
+test('nightOf matches the server', () => {
+  for (const t of ['2026-12-19T06:29:59Z', '2026-12-19T06:30:00Z', '2026-12-19T18:00:00Z', '2026-12-18T22:30:00Z', '2026-01-06T16:30:00Z']) {
+    assert.equal(nightOf(t), serverNightOf(t), t);
+  }
+  assert.equal(nightOf('2026-12-19T06:00:00Z'), '2026-12-18'); // 11:30 IST: still last night
+  assert.equal(nightOf('2026-12-19T07:00:00Z'), '2026-12-19'); // 12:30 IST: tonight
+});
+
+test('upsert keeps the newer version', () => {
+  const rows = upsert({}, { id: 's1', version: 3, status: 'offered' });
+  assert.equal(upsert(rows, { id: 's1', version: 2, status: 'open' }).s1.status, 'offered');
+  assert.equal(upsert(rows, { id: 's1', version: 4, status: 'assigned' }).s1.status, 'assigned');
+  assert.equal(upsert(rows, { id: 's2', version: 0, status: 'open' }).s2.status, 'open');
+});
+
+test('useful ignores failed and empty Changes', () => {
+  assert.equal(useful(null), false);
+  assert.equal(useful({ ok: false, spot: {} }), false);
+  assert.equal(useful({ ok: true, spot: null, van: null, event: null }), false);
+  assert.equal(useful({ ok: true, event: {} }), true);
+});
