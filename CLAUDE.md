@@ -433,10 +433,9 @@ Offer(van) [waitForTaskToken, timeout 3 min × TIME_SCALE]
 - Free tier: 4,000 transitions a month. One Live replay with ~30 spots uses roughly 300–500, so **run full Live replays sparingly** and use `simulateNight` (Lambda, cached) for everything else.
 
 ### 6.6 Travel-time adapter (interface in /core by A; Location implementation in /amplify by B)
-- Production: **Amazon Location `CalculateRouteMatrix` (HERE, Car)**. Already tested inside Delhi (Jama Masjid ↔ Kashmere Gate ↔ Chandni Chowk ↔ Lahori Gate, 2×2) on 16 Dec ✅.
-- **Cache** results by rounding points to ~100 m. Precompute shelter ↔ hotspot times once per day.
-- **Cap Location calls per re-plan;** fall back to straight-line distance on hitting a cap or an error.
-- `simulateNight` uses straight-line distance by default to keep it free. The **Live** desk uses Location. Show one real Location route in the video.
+- **Built: one route on /desk, for display only.** `getRoute(spotId)` → Amazon Location `CalculateRoute` (HERE, Car) draws van → spot → held shelter on the map, with distance and time (attribution "Routing © HERE" on the line, and in the footer). It's capped at 200 real routes a day (atomic counter, like the report cap) on top of a cache keyed on points rounded to ~100 m, with a straight-line sketch past the cap or on an error. Show this route in the video.
+- **The dispatcher stays on straight-line distance × 1.4** (`DETOUR_FACTOR`, /core `travel.ts`), in Live mode and in `simulateNight`: free, deterministic and the same in both. A route never changes a plan.
+- Not built: `CalculateRouteMatrix` for dispatch (tested inside Delhi, Jama Masjid ↔ Kashmere Gate ↔ Chandni Chowk ↔ Lahori Gate, 2×2, on 16 Dec ✅) and the daily shelter ↔ hotspot precompute.
 
 ### 6.7 Other AWS pieces (B)
 - **Polly:** Kajal neural, hi-IN. "Naya kaam: Jama Masjid gate 1. Ek mahila, akeli. Bed booked: Kashmere Gate." Audio is cached in S3 by text hash.
@@ -539,7 +538,7 @@ C (Vinayak) left on 19 Dec. His lane is split between A and B. The frontend spec
 | **P0** | `/desk` Live mode (map, queue with risk breakdown, amber/red, vans, estimated-bed bars, event log) | B |
 | **P1** | Metrics over 20 seeds + the comparison table for the video/README | A |
 | **P1** | `/van/[id]` + crew count + refusal → re-check + "I'm available" + operator phone-accept | B |
-| **P1** | Amazon Location matrix + cache in production | B |
+| **P1** | One Amazon Location route drawn on /desk for display (`getRoute`, HERE, 200 a day + cache); the dispatcher stays on straight-line distance × 1.4 | B |
 | **P1** | `docs/aws-proof/` screenshots of every service running on production + the "Where AWS fits" README section + the architecture diagram | B |
 | **P2** | Polly Hindi voice for new jobs (cached) | B |
 | **P2** | `/s/[token]` status line + `/report` with keyword fill | A (+B) |

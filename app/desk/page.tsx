@@ -58,7 +58,7 @@ export default function Desk() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
   const [stopped, setStopped] = useState(false); // a stopped Live replay night: no case actions
-  const [route, setRoute] = useState<{ spotId: string; line: [number, number][]; text: string } | null>(null);
+  const [route, setRoute] = useState<{ spotId: string; line: [number, number][]; text: string; attribution?: string } | null>(null);
 
   useEffect(() => { whoAmI().then(setWho); }, []);
   const isDesk = !!who?.groups.includes('desk');
@@ -158,7 +158,8 @@ export default function Desk() {
       const line = (typeof d.path === 'string' ? JSON.parse(d.path) : d.path) as [number, number][];
       const how = d.source === 'location' ? 'by car (Amazon Location, routing © HERE)'
         : `straight-line sketch (${d.code === 'DAILY_LIMIT' ? 'today’s 200 routes are used up' : 'routing unavailable'})`;
-      setRoute({ spotId: s.id, line, text: `Route for ${s.place}: van ${d.vanId} → spot → ${d.shelterId}, ${d.distanceKm} km, about ${d.durationMin} min, ${how}.` });
+      setRoute({ spotId: s.id, line, text: `Route for ${s.place}: van ${d.vanId} → spot → ${d.shelterId}, ${d.distanceKm} km, about ${d.durationMin} min, ${how}.`,
+        attribution: d.source === 'location' ? 'Routing © HERE' : undefined });
     } catch (e) {
       setMessage(`Route: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -215,7 +216,7 @@ export default function Desk() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-1">
-          <Map points={points} line={route?.line} className="h-[28rem] w-full rounded border border-slate-200" />
+          <Map points={points} line={route?.line} lineAttribution={route?.attribution} className="h-[28rem] w-full rounded border border-slate-200" />
           {route && <p className="text-sm" role="status">{route.text}</p>}
         </div>
         <section aria-label="Vans" className="space-y-2">
