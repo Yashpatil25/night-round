@@ -6,7 +6,7 @@ Built for WeMakeDevs **Winter Hacks 2026** (theme: *make winter easier for someo
 
 > **DRAFT (A, 18 Dec).** Lines marked **TODO** need a fact we don't have yet (live demo logins, video link, services still being built). Before submission: every TODO is filled in or its line is deleted, and every AWS service named here is shown running in the video (R8).
 
-**Try it:** TODO: live link to `/replay` (no login: one click, "Replay a real night"). · **Video:** TODO (YouTube, under 3 min).
+**Try it:** **[main.d83elra2iwnpt.amplifyapp.com/replay](https://main.d83elra2iwnpt.amplifyapp.com/replay)** (no login: one click, "Replay a real night"). · **Video:** TODO (YouTube, under 3 min).
 
 ---
 
@@ -79,7 +79,7 @@ Every user-facing path runs through AWS; the browser only shows what AWS returns
 | **DynamoDB Streams** | A new spot starts its case; a new spot or a free van triggers the dispatcher | Event-driven, with filters, so nothing polls |
 | **Amazon Cognito** | Sign-in for the desk and the vans; judges' demo accounts may act only on synthetic (replayed) cases | |
 | **Amazon Location Service** | TODO (P1, not built yet): real route times between spots and shelters, cached. Until then: straight-line distance × 1.4 at 20 km/h. | |
-| **Amazon Polly** (+ S3 cache) | TODO (P2, not built yet): the new job read out in Hindi to the van crew, cached by text so each line is made once. | |
+| **Amazon Polly** (+ S3 cache) | Reads each new job out to the van crew in Hindi (neural voice Kajal, hi-IN). Each clip is stored in S3 under a hash of its text and voice settings, so a line is made once and replayed from the cache after that. | A crew at the wheel hears the job without reading a screen |
 | **Amazon EventBridge** | TODO (P2, not built yet): a daily refresh of shelter occupancy for "Tonight" mode. | |
 
 TODO: architecture diagram (C) → `docs/architecture.png`.
@@ -93,7 +93,7 @@ TODO: architecture diagram (C) → `docs/architecture.png`.
 - **"When in doubt, don't merge."** Merging two people into one leaves someone outside. We measured wrong merges against the generator's truth instead of tuning them away: **3 wrong merges in 780 groups** over 20 reference nights (8 missed). Zero isn't reachable from reports alone (look-alike strangers at one gate); the crew count on arrival is the safety net.
 - **Step Functions + task tokens** for the ladder, because a timer that lives in a browser tab dies with the tab.
 - **Conditional writes** for anything two people can do at once (accepting a job, the last bed).
-- **One engine, tested.** `/core` is pure TypeScript with no AWS inside: over 240 unit and property tests (merging, risk, holds, dispatch, the ladder, refusals, the simulator). The same code runs in Lambda.
+- **One engine, tested.** `/core` is pure TypeScript with no AWS inside: over 250 unit and property tests (merging, risk, holds, dispatch, the ladder, refusals, the simulator). The same code runs in Lambda.
 
 ## Dignity and safety
 
@@ -118,11 +118,11 @@ TODO: architecture diagram (C) → `docs/architecture.png`.
 ```sh
 git clone https://github.com/Yashpatil25/night-round && cd night-round
 npm ci
-cd core && npm ci && npx vitest run   # the engine: 240+ tests
+cd core && npm ci && npx vitest run   # the engine: 250+ tests
 ```
 
 - Backend tests: `npm test` (root). Integration tests run only against a dev sandbox, never production.
-- TODO: demo logins for `/desk` and `/van` (judges' accounts act only on replayed, synthetic cases).
+- **Demo logins** for `/desk` and `/van`: `desk-demo@example.com` and `van-demo@example.com`. Judges get the passwords through the submission form; they are never in this repo. Demo accounts act only on replayed, synthetic cases, and can't start or stop a Live replay.
 - TODO: deploying your own copy (`npx ampx sandbox` on your own AWS account; it creates paid-tier-capable resources, so check the cost first).
 
 ## Credits and licences
@@ -134,6 +134,10 @@ cd core && npm ci && npx vitest run   # the engine: 240+ tests
 - **The team's prototype** (a single-file browser version of the replay and comparison) TODO: confirm it was started after 17 Dec, 8:00 AM IST (R6), and link it was the reference for the rules and the UX.
 - **Open-source libraries:** Next.js (MIT), React (MIT), Tailwind CSS (MIT), AWS Amplify libraries and AWS CDK (Apache-2.0), AWS SDK for JavaScript (Apache-2.0), TypeScript (Apache-2.0), Vitest (MIT), fast-check (MIT), tsx (MIT), esbuild (MIT), PostCSS (MIT).
 - TODO: fonts, if any are added (e.g. Figtree, SIL OFL).
+
+## Licence
+
+Night Round's own code and docs are released under the **[MIT Licence](LICENSE)**. The data and libraries above keep their own licences (DUSIB's published data; Open-Meteo CC BY 4.0; OpenStreetMap ODbL).
 
 ## AI tools used
 
