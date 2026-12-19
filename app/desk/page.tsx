@@ -139,7 +139,7 @@ export default function Desk() {
     }
   }
 
-  async function useReplay() {
+  async function loadRunningReplay() {
     const r = await api().queries.getReplay();
     if (r.data?.night) { setNightInput(r.data.night); setNight(r.data.night); } else setMessage('No Live replay is running.');
   }
@@ -172,7 +172,7 @@ export default function Desk() {
           </label>
           <button className="rounded border border-slate-300 px-3 py-1">Show</button>
         </form>
-        <button className="rounded border border-slate-300 px-3 py-1" onClick={useReplay}>Running replay</button>
+        <button className="rounded border border-slate-300 px-3 py-1" onClick={loadRunningReplay}>Running replay</button>
         <span role="status" className={`text-sm ${conn === ConnectionState.Connected ? 'text-green-700' : 'text-amber-700'}`}>
           {conn === ConnectionState.Connected ? 'Live' : `Not live (${conn})`}
         </span>

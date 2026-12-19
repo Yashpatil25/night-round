@@ -18,7 +18,7 @@ Owner: B. Types are in `shared/types.ts`. Any change here needs a PR approved by
 | `stopReplay` | live | — | Desk only. Stops the running Live replay. |
 | `caseStep` | live | `spotId, step, taskToken?` | Not for the app: IAM only, called by the Step Functions case lifecycle. `step`: `queue` \| `red` \| `await_accept` \| `remind` \| `reassign` \| `await_outcome`. Returns a Change, so `onChange` pushes amber, reassignments and red to `/desk` and `/van`. |
 | `deskNotice` | live | `night, text` | Not for the app: IAM only, from the dispatcher and replay Lambdas. Adds a `notice` event to the desk log, e.g. "Temperature unavailable: assuming 5°C" (once per night while the weather service is down and there is no earlier reading). |
-| `reportChange` | coming | `spotId, eventId` | Not for the app: IAM only, called by the mutations Lambda right after `submitReport`'s write, so `onChange` pushes the report's Change (spot, shelters, event kind `report`) to `/desk`. |
+| `reportChange` | live | `spotId, eventId` | Not for the app: IAM only, called by the mutations Lambda right after `submitReport`'s write, so `onChange` pushes the report's Change (spot, shelters, event kind `report`) to `/desk`. |
 | `dispatchSpot` | live | `spotId, plan` (AWSJSON) | Not for the app: IAM only, called by the dispatcher Lambda (`/core` `dispatch()`) when a spot opens or a van becomes free. One spot's fresh risk, bed holds, `red_no_bed` alert and van offer, in one conditional transaction. Returns a Change (event kinds `offered`, `beds_held`, `red_no_bed`). A partial offer (the van takes only the groups with beds) keeps `alert: red_no_bed` on the offered spot for the people left there. |
 
 `caseStep`, `deskNotice`, `dispatchSpot` and `reportChange` are refused (an error, not a code) for every caller except the lifecycle, dispatcher, mutations and replay Lambdas' own IAM roles: no signed-in user, API key or other IAM caller.
@@ -34,7 +34,7 @@ Every mutation returns a Change with `ok` and `code`. Codes: `OK`, `ALREADY_TAKE
 | `listEvents` | live | — | Event log (`DeskEvent` in `shared/types.ts`; the Amplify model is `Event`). Amplify also generates `listEventByNightAndT(night, t?)` for one night, sorted by time. |
 | `getStatus` | live | `token` | Public (API key) + desk. The reporter's status line + `done` + `updatedAt`, nothing else. |
 | `getReplay` | live | — | Desk only. The running Live replay, or null. |
-| `getOfferVoice` | coming (P1) | `spotId` | Van + desk. A short-lived URL to the Hindi voice line for that job (Polly, cached in S3). |
+| `getOfferVoice` | live (P1) | `spotId` | Van + desk. A short-lived URL to the Hindi voice line for that job (Polly, cached in S3). |
 | `simulateNight` | live | `date, seed, strategy ('nr' \| 'base'), edits?` | `{ date, seed, strategy, night, engine, cached, computedAt, metrics, timeline }`. Lambda running `/core`, cached in DynamoDB. Uses only DUSIB shelters (ids `NS<digits>`), so sandbox test rows never change a replay or its cache key. Only the fixed set: nights `2026-01-06` (default), `2026-01-08`, `2026-01-12` (each with its archived hourly temperatures) × seeds 1–20. `engine` is `core-<hash>`: it changes whenever `/core` or the replay weather changes, and the cache recomputes. **Cache hits are free for everyone.** **Public (API key):** each fresh run (a cache miss, with or without `edits`) takes one of **200 slots per IST day**; after that, `DAILY_LIMIT` until midnight IST (cached replays keep working). Signed-in users are not capped. `edits`: at most 5, kinds `addReport` / `silenceVan`; edited results are cached for 1 day. |
 | `compareNights` | live | `date, seeds[]?` | `{ date, engine, rows: [{ seed, nr, base }], summary: [{ metric, nrMean, nrMin, nrMax, baseMean, baseMin, baseMax }] }`. Omit `seeds` for all 20. Same rule: cache hits free; each public fresh run takes a slot. |
 
@@ -129,7 +129,7 @@ type ReplayRun {
 - **Cost:** a full run is a few hundred Step Functions transitions (the free tier is 4,000 a month): run full replays sparingly; `/replay` (simulateNight) is the cheap path.
 - **Auth:** `desk` group.
 
-### getOfferVoice (coming, P1): `/van/[id]` Hindi voice
+### getOfferVoice (live, P1): `/van/[id]` Hindi voice
 ```graphql
 getOfferVoice(spotId: ID!): OfferVoice   # null if the spot has no van offer or assignment
 type OfferVoice { url: AWSURL!, text: String!, expiresAt: AWSDateTime!, cached: Boolean! }

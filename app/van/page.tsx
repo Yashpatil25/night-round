@@ -14,11 +14,10 @@ type Van = Schema['VanRow']['type'];
 type Shelter = Schema['ShelterRow']['type'];
 type Change = Schema['Change']['type'];
 type Reply<T> = { data?: T | null; errors?: { message: string }[] };
-type Voice = { url: string; text: string; expiresAt: string; cached: boolean };
-// shortcut: recordPickup (#37) and getOfferVoice (#34) aren't in main's schema yet, so they're called untyped; drop this once both merge.
+type Voice = Schema['OfferVoice']['type'];
+// shortcut: recordPickup (#37) isn't in main's schema yet, so it's called untyped; drop this once #37 merges.
 type Pending = {
   mutations: { recordPickup?: (a: { spotId: string; vanId: string; actualCounts: number[] }) => Promise<Reply<Change>> };
-  queries: { getOfferVoice?: (a: { spotId: string }) => Promise<Reply<Voice>> };
 };
 
 let client: ReturnType<typeof generateClient<Schema>> | undefined;
@@ -112,9 +111,7 @@ export default function VanPage() {
   useEffect(() => {
     setVoice(null);
     if (!offered || !spot) return;
-    const get = pending().queries.getOfferVoice;
-    if (!get) return;
-    get({ spotId: spot.id }).then((r) => {
+    api().queries.getOfferVoice({ spotId: spot.id }).then((r) => {
       if (!r.data) return;
       setVoice(r.data);
       setTimeout(() => audio.current?.play().catch(() => {}), 0); // the browser may block autoplay; the Play button stays
