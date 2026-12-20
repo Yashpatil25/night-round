@@ -77,7 +77,7 @@ Timestamped lines, newest at the bottom (IST). Format: `HH:MM what happened → 
     7. EventBridge Tonight (last).
     8. Film at 1/60 after a 20-second warm-up run.
   - **Open items / risks:**
-    - **Self sign-up is open in production:** `AllowAdminCreateUserOnly: false`, the Amplify default. A stranger can create an account: no group, so no desk/van data, but it counts as a user and toward monthly active users. Fix on b/no-self-signup. Vinayak's sign-in screen must hide "Create account" (Authenticator `hideSignUp`).
+    - Self sign-up is off in production (AllowAdminCreateUserOnly: true, since #36).
     - **#29 shortcut 1 (Vedansh's review):** a report about a different person at an `offered`/`assigned` spot joins it but gets no bed until the outcome reopens the spot. A short delay for that person, not a lost case.
     - **#29 shortcut 2:** that reporter's first status line is the spot's current one (e.g. "Van A is on the way"), which may be about someone else.
     - Any `van` user may act for any van (P2: tie each login to its van id).

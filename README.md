@@ -4,9 +4,7 @@
 
 Built for WeMakeDevs **Winter Hacks 2026** (theme: *make winter easier for someone*), on AWS.
 
-> **DRAFT (A, 18 Dec).** Lines marked **TODO** need a fact we don't have yet (live demo logins, video link, services still being built). Before submission: every TODO is filled in or its line is deleted, and every AWS service named here is shown running in the video (R8).
-
-**Try it:** **[main.d83elra2iwnpt.amplifyapp.com/replay](https://main.d83elra2iwnpt.amplifyapp.com/replay)** (no login: one click, "Replay a real night"). · **Video:** TODO (YouTube, under 3 min).
+**Try it:** **[main.d83elra2iwnpt.amplifyapp.com/replay](https://main.d83elra2iwnpt.amplifyapp.com/replay)** (no login: one click, "Replay a real night"). · **Video:** YOUTUBE_LINK_HERE (to be added once uploaded).
 
 ---
 
@@ -34,7 +32,7 @@ The second person is **the passer-by who reported someone**. They see one status
 4. **Offers the job** to the nearest free van with enough seats (6 per van), highest risk first.
 5. **Escalation ladder, so no case is dropped:** amber at 3 min without an answer; automatic reassignment at 5 min (risk ≥ 50) or 10 min, **keeping the case's place in the queue and its held bed**; the silent van gets no new jobs until its crew taps "I'm available"; red when no van can come, with the operator's options (call the crew, borrow a van, or 112).
 6. **The crew confirms who is there.** Beds are held for the highest likely count. Fewer people → the extra beds are released at once; more → extra beds are booked, or the operator is told.
-7. **Refusals are respected:** a blanket now and a re-check at 2 AM (or 60 min later if it's past 2 AM). A second refusal is final.
+7. **Refusals are respected:** a blanket now and a re-check at 2 AM (or 60 min later if it's past 2 AM); none after the 04:00 shift end, so a refusal after 03:00 is final. A second refusal is final.
 
 ### The risk score (shown on every case card)
 
@@ -78,11 +76,10 @@ Every user-facing path runs through AWS; the browser only shows what AWS returns
 | **AWS Step Functions** | One execution per case: offer → amber → reassign → red → outcome | The escalation ladder is a state machine with timeouts (task tokens), so a case can't be forgotten; its graph shows exactly what happened |
 | **DynamoDB Streams** | A new spot starts its case; a new spot or a free van triggers the dispatcher | Event-driven, with filters, so nothing polls |
 | **Amazon Cognito** | Sign-in for the desk and the vans; judges' demo accounts may act only on synthetic (replayed) cases | |
-| **Amazon Location Service** | TODO (P1, not built yet): real route times between spots and shelters, cached. Until then: straight-line distance × 1.4 at 20 km/h. | |
+| **Amazon Location Service** | One road route drawn on `/desk` (`getRoute`: van → spot → held shelter, HERE data, with distance and time), cached and capped at 200 a day. Dispatch still uses straight-line distance × 1.4, so a route never changes a plan. | The operator sees the real road, while dispatch stays free and deterministic |
 | **Amazon Polly** (+ S3 cache) | Reads each new job out to the van crew in Hindi (neural voice Kajal, hi-IN). Each clip is stored in S3 under a hash of its text and voice settings, so a line is made once and replayed from the cache after that. | A crew at the wheel hears the job without reading a screen |
-| **Amazon EventBridge** | TODO (P2, not built yet): a daily refresh of shelter occupancy for "Tonight" mode. | |
 
-TODO: architecture diagram (C) → `docs/architecture.png`.
+Architecture diagram: **[docs/architecture.md](docs/architecture.md)**.
 
 **Cost:** everything runs on one AWS Free-plan account. The public replay serves only precomputed nights from a DynamoDB cache, so a judge's click costs nothing; fresh public runs are capped per day. Every log group keeps logs for 1 day; every resource is tagged.
 
@@ -123,7 +120,6 @@ cd core && npm ci && npx vitest run   # the engine: 250+ tests
 
 - Backend tests: `npm test` (root). Integration tests run only against a dev sandbox, never production.
 - **Demo logins** for `/desk` and `/van`: `desk-demo@example.com` and `van-demo@example.com`. Judges get the passwords through the submission form; they are never in this repo. Demo accounts act only on replayed, synthetic cases, and can't start or stop a Live replay.
-- TODO: deploying your own copy (`npx ampx sandbox` on your own AWS account; it creates paid-tier-capable resources, so check the cost first).
 
 ## Credits and licences
 
@@ -131,9 +127,10 @@ cd core && npm ci && npx vitest run   # the engine: 250+ tests
 - **Weather data by [Open-Meteo.com](https://open-meteo.com/)** (Historical Weather API), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)**, available under the Open Database Licence (ODbL).
 - **Sources for every number:** CHD / NFHHR count and the NHRC press release (30 Jan 2025); The Tribune (12 Jan 2025; shelter types, 2025); The Patriot (12 Jan 2026); DUSIB Winter Action Plan 2026-27 via PTI (16 Nov 2026); Shahri Adhikar Manch headcount (Aug 2024, via HLRN and Down To Earth).
-- **The team's prototype** (a single-file browser version of the replay and comparison) TODO: confirm it was started after 17 Dec, 8:00 AM IST (R6), and link it was the reference for the rules and the UX.
-- **Open-source libraries:** Next.js (MIT), React (MIT), Tailwind CSS (MIT), AWS Amplify libraries and AWS CDK (Apache-2.0), AWS SDK for JavaScript (Apache-2.0), TypeScript (Apache-2.0), Vitest (MIT), fast-check (MIT), tsx (MIT), esbuild (MIT), PostCSS (MIT).
-- TODO: fonts, if any are added (e.g. Figtree, SIL OFL).
+- **The team's prototype:** a single-file browser version of the replay and comparison ([Night Round demo](https://claude.ai/artifact/PYhSoUVjf8iPEfzEa2co5H)), the reference for the rules and the UX.
+- **Open-source libraries:** Next.js (MIT), React (MIT), Tailwind CSS (MIT), AWS Amplify libraries and AWS CDK (Apache-2.0), AWS SDK for JavaScript (Apache-2.0), TypeScript (Apache-2.0), Vitest (MIT), fast-check (MIT), tsx (MIT), esbuild (MIT), PostCSS (MIT), Leaflet (BSD-2-Clause), react-leaflet (Hippocratic-2.1).
+- **Routing by Amazon Location Service, © HERE.**
+- **Font:** Figtree (SIL Open Font License 1.1).
 
 ## Licence
 
@@ -141,9 +138,9 @@ Night Round's own code and docs are released under the **[MIT Licence](LICENSE)*
 
 ## AI tools used
 
-- **Claude Code** (Anthropic): used by all three of us as a coding assistant for writing and reviewing code, tests and docs. Every change went through a pull request reviewed by a teammate.
-- **Claude** (Anthropic): TODO confirm: used to build the early prototype.
-- TODO: anything else used (e.g. for the video or images).
+- **Claude Code** (Anthropic) for code generation, review and AWS scripting. All changes reviewed and merged by us.
+- **Claude** (Anthropic, claude.ai) for the early single-file prototype of the replay (credited above).
+- **The demo video** was screen-recorded and edited in DaVinci Resolve (not an AI tool); its closing title card was made with Claude Code.
 
 ## Team
 
