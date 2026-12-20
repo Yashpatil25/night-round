@@ -4,7 +4,7 @@
 
 Built for WeMakeDevs **Winter Hacks 2026** (theme: *make winter easier for someone*), on AWS.
 
-**Try it:** **[main.d83elra2iwnpt.amplifyapp.com/replay](https://main.d83elra2iwnpt.amplifyapp.com/replay)** (no login: one click, "Replay a real night"). · **Video:** YOUTUBE_LINK_HERE (to be added once uploaded).
+**Try it:** **[main.d83elra2iwnpt.amplifyapp.com/replay](https://main.d83elra2iwnpt.amplifyapp.com/replay)** (no login: one click, "Replay a real night"). · **Video:** **[youtu.be/-oUDcRYoV5Y](https://youtu.be/-oUDcRYoV5Y)** (under 3 min).
 
 ---
 
@@ -127,7 +127,6 @@ cd core && npm ci && npx vitest run   # the engine: 250+ tests
 - **Weather data by [Open-Meteo.com](https://open-meteo.com/)** (Historical Weather API), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)**, available under the Open Database Licence (ODbL).
 - **Sources for every number:** CHD / NFHHR count and the NHRC press release (30 Jan 2025); The Tribune (12 Jan 2025; shelter types, 2025); The Patriot (12 Jan 2026); DUSIB Winter Action Plan 2026-27 via PTI (16 Nov 2026); Shahri Adhikar Manch headcount (Aug 2024, via HLRN and Down To Earth).
-- **The team's prototype:** a single-file browser version of the replay and comparison ([Night Round demo](https://claude.ai/artifact/PYhSoUVjf8iPEfzEa2co5H)), the reference for the rules and the UX.
 - **Open-source libraries:** Next.js (MIT), React (MIT), Tailwind CSS (MIT), AWS Amplify libraries and AWS CDK (Apache-2.0), AWS SDK for JavaScript (Apache-2.0), TypeScript (Apache-2.0), Vitest (MIT), fast-check (MIT), tsx (MIT), esbuild (MIT), PostCSS (MIT), Leaflet (BSD-2-Clause), react-leaflet (Hippocratic-2.1).
 - **Routing by Amazon Location Service, © HERE.**
 - **Font:** Figtree (SIL Open Font License 1.1).
@@ -139,11 +138,11 @@ Night Round's own code and docs are released under the **[MIT Licence](LICENSE)*
 ## AI tools used
 
 - **Claude Code** (Anthropic) for code generation, review and AWS scripting. All changes reviewed and merged by us.
-- **Claude** (Anthropic, claude.ai) for the early single-file prototype of the replay (credited above).
+- **Claude** (Anthropic, claude.ai) for the early single-file prototype of the replay.
 - **The demo video** was screen-recorded and edited in DaVinci Resolve (not an AI tool); its closing title card was made with Claude Code.
 
 ## Team
 
-- **Vedansh Vaidya** ([@VV5456](https://github.com/VV5456)): engine (`/core`), data, simulator, story.
-- **Yash Patil** ([@Yashpatil25](https://github.com/Yashpatil25)): cloud and backend on AWS.
-- **Vinayak** ([@vinayak-jajoo](https://github.com/vinayak-jajoo)): frontend, design, video.
+- **Yash Patil** ([@Yashpatil25](https://github.com/Yashpatil25)): AWS cloud & backend (Amplify Gen 2, Cognito, AppSync, DynamoDB, Lambda, Step Functions, Location, Polly), plus the night desk, van and login screens.
+- **Vedansh Vaidya** ([@VV5456](https://github.com/VV5456)): rules engine & data, /replay, /report and status page, UI design, README, video.
+- **Vinayak Jajoo** ([@vinayak-jajoo](https://github.com/vinayak-jajoo)): early frontend design and the screen handover notes the desk and van UI were built from.
