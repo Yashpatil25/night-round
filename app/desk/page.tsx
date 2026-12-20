@@ -174,9 +174,9 @@ export default function Desk() {
     if (r.data?.night) { setNightInput(r.data.night); setNight(r.data.night); } else setMessage('No Live replay is running.');
   }
 
-  if (who === undefined) return <p>Checking sign-in…</p>;
-  if (!who) return <p><Link className="underline" href="/login">Sign in</Link> to use the night desk.</p>;
-  if (!isDesk) return <p>This page is for the night desk. You are signed in as {who.email}{who.vanId && <> (<Link className="underline" href="/van">van {who.vanId}</Link>)</>}.</p>;
+  if (who === undefined) return <p className="text-center text-slate-500">Checking sign-in…</p>;
+  if (!who) return <p className="card-pad mx-auto max-w-md text-center"><Link className="btn-primary" href="/login">Sign in</Link> <span className="mt-2 block text-slate-600">to use the night desk.</span></p>;
+  if (!isDesk) return <p className="card-pad mx-auto max-w-md">This page is for the night desk. You are signed in as {who.email}{who.vanId && <> (<Link className="underline" href="/van">van {who.vanId}</Link>)</>}.</p>;
 
   const spotList = Object.values(spots).sort((a, b) =>
     Number(ACTIVE.has(b.status)) - Number(ACTIVE.has(a.status)) || b.risk.total - a.risk.total);
@@ -192,46 +192,50 @@ export default function Desk() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-3">
-        <h1 className="mr-auto text-2xl font-semibold">Night desk</h1>
+        <div className="mr-auto">
+          <p className="kicker !text-amber-600">Night of {night}</p>
+          <h1 className="page-title">Night desk</h1>
+        </div>
         <form className="flex items-end gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); setNight(nightInput.trim()); }}>
-          <label className="text-sm">
-            <span className="block">Night</span>
-            <input className="rounded border border-slate-300 px-2 py-1" value={nightInput} onChange={(e) => setNightInput(e.target.value)} />
+          <label className="space-y-1 text-sm">
+            <span className="label block">Night</span>
+            <input className="field w-36 py-1.5" value={nightInput} onChange={(e) => setNightInput(e.target.value)} />
           </label>
-          <button className="rounded border border-slate-300 px-3 py-1">Show</button>
+          <button className="btn-ghost">Show</button>
         </form>
-        <button className="rounded border border-slate-300 px-3 py-1" onClick={loadRunningReplay}>Running replay</button>
-        <span role="status" className={`text-sm ${conn === ConnectionState.Connected ? 'text-green-700' : 'text-amber-700'}`}>
+        <button className="btn-ghost" onClick={loadRunningReplay}>Running replay</button>
+        <span role="status" className={`chip py-1.5 ${conn === ConnectionState.Connected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+          <span className={`dot ${conn === ConnectionState.Connected ? 'animate-pulse bg-emerald-500' : 'bg-amber-500'}`} aria-hidden="true" />
           {conn === ConnectionState.Connected ? 'Live' : `Not live (${conn})`}
         </span>
       </div>
-      {message && <p role="alert" className="rounded bg-amber-50 px-3 py-2 text-amber-900">{message}</p>}
+      {message && <p role="alert" className="notice">{message}</p>}
 
       {notices.length > 0 && (
-        <section aria-label="Notices" className="rounded border border-amber-300 bg-amber-50 p-3">
-          <h2 className="font-semibold">Notices</h2>
-          <ul className="text-sm">{notices.map((e) => <li key={e.id}>{hhmm(e.t)} {e.text}</li>)}</ul>
+        <section aria-label="Notices" className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+          <h2 className="section-title text-amber-900">⚠ Notices</h2>
+          <ul className="mt-1 space-y-0.5 text-sm text-amber-900">{notices.map((e) => <li key={e.id}><span className="font-mono text-xs">{hhmm(e.t)}</span> {e.text}</li>)}</ul>
         </section>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-5 lg:grid-cols-2">
         <div className="space-y-1">
-          <Map points={points} line={route?.line} lineAttribution={route?.attribution} className="h-[28rem] w-full rounded border border-slate-200" />
-          {route && <p className="text-sm" role="status">{route.text}</p>}
+          <Map points={points} line={route?.line} lineAttribution={route?.attribution} className="h-[28rem] w-full rounded-2xl border border-slate-200" />
+          {route && <p className="rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-900" role="status">{route.text}</p>}
         </div>
         <section aria-label="Vans" className="space-y-2">
-          <h2 className="font-semibold">Vans</h2>
-          {vanList.length === 0 && <p className="text-sm text-slate-600">No vans.</p>}
+          <h2 className="section-title">Vans</h2>
+          {vanList.length === 0 && <p className="card-pad text-sm text-slate-600">No vans.</p>}
           {vanList.map((v) => (
-            <div key={v.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 bg-white p-2 text-sm">
-              <b>{v.id}</b>
-              <span className={v.status === 'blocked' ? 'text-red-700' : ''}>{v.status}</span>
+            <div key={v.id} className={`card flex flex-wrap items-center gap-2 p-3 text-sm ${v.status === 'blocked' ? 'border-red-200 bg-red-50/50' : ''}`}>
+              <b className="text-ink">{v.id}</b>
+              <span className={`chip ${v.status === 'blocked' ? 'bg-red-100 text-red-700' : v.status === 'idle' ? 'bg-emerald-50 text-emerald-700' : 'bg-sky-50 text-sky-700'}`}>{v.status}</span>
               <span>{v.onboard}/{v.seats} on board</span>
               {v.spotId && <span className="text-slate-600">case {spots[v.spotId]?.place ?? v.spotId}</span>}
               {v.status === 'blocked' && (
-                <button className="ml-auto rounded border border-slate-300 px-2 py-1" disabled={!!busy}
+                <button className="btn-success ml-auto py-1.5" disabled={!!busy}
                   onClick={() => act(`Mark ${v.id} available`, () => api().mutations.vanAvailable({ vanId: v.id }))}>
                   Mark available
                 </button>
@@ -242,45 +246,48 @@ export default function Desk() {
       </div>
 
       <section aria-label="Cases" className="space-y-2">
-        <h2 className="font-semibold">Cases, highest risk first ({spotList.filter((s) => ACTIVE.has(s.status)).length} open)</h2>
-        {spotList.length === 0 && <p className="text-sm text-slate-600">No cases for night {night}.</p>}
-        {stopped && <p role="status" className="rounded bg-slate-100 px-3 py-2">Replay stopped. Its cases are read-only: the run ended them, and its vans were freed.</p>}
+        <h2 className="section-title">Cases, highest risk first <span className="chip ml-1">{spotList.filter((s) => ACTIVE.has(s.status)).length} open</span></h2>
+        {spotList.length === 0 && <p className="card-pad text-sm text-slate-600">No cases for night {night}.</p>}
+        {stopped && <p role="status" className="rounded-xl bg-slate-200/70 px-4 py-3 text-sm">Replay stopped. Its cases are read-only: the run ended them, and its vans were freed.</p>}
         {spotList.map((s) => (
-          <article key={s.id} className={`rounded border bg-white p-3 text-sm ${ACTIVE.has(s.status) ? 'border-slate-300' : 'border-slate-200 opacity-60'}`}>
+          <article key={s.id} className={`card border-l-4 p-4 text-sm ${ACTIVE.has(s.status) ? '' : 'opacity-60'}`} style={{ borderLeftColor: ACTIVE.has(s.status) ? alertColor(s) : '#cbd5e1' }}>
             <div className="flex flex-wrap items-center gap-2">
-              <b>{s.place}</b>
-              <span>{s.status}</span>
-              {s.alert !== 'none' && <span className="rounded px-1 text-white" style={{ background: alertColor(s) }}>{s.alert}</span>}
-              {s.synthetic && <span className="rounded bg-slate-200 px-1">synthetic</span>}
+              <span className={`grid h-9 min-w-9 place-items-center rounded-lg px-1.5 font-bold ${s.risk.total >= 50 ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-700'}`} title="Risk score">{Math.round(s.risk.total)}</span>
+              <b className="text-base text-ink">{s.place}</b>
+              <span className="chip">{s.status}</span>
+              {s.alert !== 'none' && <span className="chip text-white" style={{ background: alertColor(s) }}>{s.alert}</span>}
+              {s.synthetic && <span className="chip bg-slate-200">synthetic</span>}
               {s.vanId && <span>van {s.vanId}</span>}
               {stopped && ACTIVE.has(s.status) && <span className="ml-auto text-slate-600">replay stopped</span>}
               {!stopped && ACTIVE.has(s.status) && s.vanId && s.groups.some((g) => g.holdShelterId) && (
-                <button className="rounded border border-slate-300 px-2 py-1" disabled={!!busy} onClick={() => showRoute(s)}>Route</button>
+                <button className="btn-ghost py-1.5" disabled={!!busy} onClick={() => showRoute(s)}>↗ Route</button>
               )}
               {!stopped && s.status === 'offered' && s.vanId && (
-                <button className="ml-auto rounded bg-slate-900 px-2 py-1 text-white disabled:opacity-50" disabled={!!busy}
+                <button className="btn-primary ml-auto py-1.5" disabled={!!busy}
                   onClick={() => act(`Accept by phone for ${s.vanId}`, () => api().mutations.operatorAcceptByPhone({ spotId: s.id, vanId: s.vanId! }))}>
                   {s.vanId} accepted by phone
                 </button>
               )}
             </div>
-            <p>{people(s)}</p>
-            <p>
-              <b>Risk {Math.round(s.risk.total)}</b>{' '}
-              <span className="text-slate-600">= who {s.risk.who} + cold {s.risk.cold} + waiting {s.risk.wait} + extra people {s.risk.extra} + injured {s.risk.injured}</span>
+            <p className="mt-2 font-medium text-slate-800">{people(s)}</p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              <b className="text-slate-700">Risk {Math.round(s.risk.total)}</b>{' '}
+              <span>= who {s.risk.who} + cold {s.risk.cold} + waiting {s.risk.wait} + extra people {s.risk.extra} + injured {s.risk.injured}</span>
             </p>
-            {s.risk.injured > 0 && <p className="text-red-700">Injured: call 112 if the person is hurt or not responding.</p>}
-            <p className="text-slate-600">{s.statusLine}</p>
+            {s.risk.injured > 0 && <p className="mt-1 font-medium text-red-700">Injured: call 112 if the person is hurt or not responding.</p>}
+            <p className="mt-2 text-slate-600">“{s.statusLine}”</p>
           </article>
         ))}
       </section>
 
-      <section aria-label="Event log">
-        <h2 className="font-semibold">Event log</h2>
-        <ul className="max-h-80 overflow-y-auto text-sm">
+      <section aria-label="Event log" className="space-y-2">
+        <h2 className="section-title">Event log</h2>
+        <ul className="card max-h-80 divide-y divide-slate-100 overflow-y-auto px-4 py-1 text-sm">
           {events.map((e) => (
-            <li key={e.id} className={NOTICE.has(e.kind) ? 'text-amber-800' : ''}>
-              {hhmm(e.t)} <span className="text-slate-500">[{e.service}]</span> {e.text}{e.synthetic ? ' (synthetic)' : ''}
+            <li key={e.id} className={`flex gap-3 py-1.5 ${NOTICE.has(e.kind) ? 'text-amber-800' : ''}`}>
+              <span className="shrink-0 font-mono text-xs leading-5 text-slate-500">{hhmm(e.t)}</span>
+              <span className="flex-1">{e.text}{e.synthetic ? ' (synthetic)' : ''}</span>
+              <span className="shrink-0 text-right text-xs leading-5 text-slate-400">{e.service}</span>
             </li>
           ))}
         </ul>

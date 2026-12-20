@@ -8,9 +8,9 @@ const LIVE_STEPS = [...new Set(Object.values(LIVE_SERVICE))];
 export default function AwsPanel({ answer, current }: { answer?: SimAnswer; current?: DeskEvent }) {
   const live = current ? LIVE_SERVICE[current.kind] : undefined;
   return (
-    <section aria-labelledby="aws-h" className="rounded border border-slate-200 bg-white p-4 text-sm">
-      <h2 id="aws-h" className="text-base font-semibold">How this runs on AWS</h2>
-      <ol className="mt-2 list-decimal space-y-1 pl-5">
+    <section aria-labelledby="aws-h" className="card-pad border-l-4 border-l-lamp text-sm">
+      <h2 id="aws-h" className="flex items-center gap-2 section-title"><span className="chip bg-ink text-lamp">AWS</span> How this runs on AWS</h2>
+      <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-slate-700">
         <li>This page is served by <b>AWS Amplify Hosting</b>.</li>
         <li>
           <b>Replay</b> calls <b>AWS AppSync</b> (GraphQL, public API key), which runs the <b>AWS Lambda</b> function{' '}
@@ -28,19 +28,19 @@ export default function AwsPanel({ answer, current }: { answer?: SimAnswer; curr
         </li>
         <li>Your browser only plays the result back. Every event below is tagged &ldquo;{SIM_SERVICE}&rdquo;.</li>
       </ol>
-      <h3 className="mt-3 font-semibold">In Live mode (the night desk), each step runs on its own service</h3>
+      <h3 className="mt-4 font-semibold text-ink">In Live mode (the night desk), each step runs on its own service</h3>
       {current && (
-        <p className="mt-1 rounded bg-sky-50 px-2 py-1" aria-live="polite">
+        <p className="mt-2 rounded-xl bg-sky-50 px-3 py-2" aria-live="polite">
           Now: <span className="text-slate-700">{current.text}</span>
           {live && <> → Live: <b>{live}</b></>}
         </p>
       )}
-      <ul className="mt-2 flex flex-wrap gap-1">
+      <ul className="mt-3 flex flex-wrap gap-1.5">
         {LIVE_STEPS.map((s) => (
-          <li key={s} className={`rounded border px-2 py-0.5 ${s === live ? 'border-sky-600 bg-sky-100 font-medium' : 'border-slate-200 text-slate-600'}`}>{s}</li>
+          <li key={s} className={`rounded-full border px-3 py-1 text-xs transition ${s === live ? 'border-sky-600 bg-sky-600 font-semibold text-white' : 'border-slate-200 text-slate-600'}`}>{s}</li>
         ))}
       </ul>
-      <p className="mt-2 text-slate-600">
+      <p className="mt-3 text-xs text-slate-500">
         Travel times in this replay are straight-line distance × 1.4 at 20 km/h, which keeps it free; they are not Amazon Location routes.
       </p>
     </section>

@@ -14,10 +14,10 @@ const LeafletMap = dynamic(() => import('./LeafletMap'), {
 const OLD_DELHI: [number, number] = [28.652, 77.231];
 
 /** The shared map (Leaflet + OpenStreetMap tiles, attribution on the map). Shared by /desk, /van and /replay. */
-export default function Map({ points, line, lineAttribution, center = OLD_DELHI, zoom = 14, className = 'h-96 w-full rounded border border-slate-200' }:
+export default function Map({ points, line, lineAttribution, center = OLD_DELHI, zoom = 14, className = 'h-96 w-full rounded-2xl border border-slate-200' }:
   { points: MapPoint[]; line?: [number, number][]; lineAttribution?: string; center?: [number, number]; zoom?: number; className?: string }) {
   return (
-    <div className={className} role="region" aria-label="Map">
+    <div className={`relative isolate overflow-hidden shadow-sm ${className}`} role="region" aria-label="Map">
       <LeafletMap points={points} line={line} lineAttribution={lineAttribution} center={center} zoom={zoom} className="h-full w-full" />
     </div>
   );

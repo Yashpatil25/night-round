@@ -29,7 +29,7 @@ const CODE_TEXT: Record<string, string> = {
   NOT_BLOCKED: 'the van is already available',
   ALREADY_DONE: 'this job is already closed',
 };
-const big = 'w-full rounded px-4 py-4 text-lg font-semibold disabled:opacity-50';
+const big = 'inline-flex w-full items-center justify-center rounded-2xl px-4 py-4 text-lg font-semibold shadow-sm transition active:scale-[0.99] disabled:opacity-50';
 
 export default function VanPage() {
   const [who, setWho] = useState<Who | null | undefined>(undefined);
@@ -136,9 +136,9 @@ export default function VanPage() {
   const outcome = (o: 'inside' | 'refused' | 'hospital' | 'not_found', label: string) =>
     act(label, () => api().mutations.recordOutcome({ spotId: spot!.id, outcome: o }));
 
-  if (who === undefined) return <p>Checking sign-in…</p>;
-  if (!who) return <p><Link className="underline" href="/login">Sign in</Link> with your van’s account.</p>;
-  if (!vanId) return <p>This page is for van crews. You are signed in as {who.email}{who.groups.includes('desk') && <> (<Link className="underline" href="/desk">night desk</Link>)</>}.</p>;
+  if (who === undefined) return <p className="text-center text-slate-500">Checking sign-in…</p>;
+  if (!who) return <p className="card-pad mx-auto max-w-md text-center"><Link className="btn-primary" href="/login">Sign in</Link> <span className="mt-2 block text-slate-600">with your van’s account.</span></p>;
+  if (!vanId) return <p className="card-pad mx-auto max-w-md">This page is for van crews. You are signed in as {who.email}{who.groups.includes('desk') && <> (<Link className="underline" href="/desk">night desk</Link>)</>}.</p>;
 
   const heldAt = (g: Spot['groups'][number]) => (g.holdShelterId ? shelters[g.holdShelterId]?.name ?? g.holdShelterId : null);
   const points: MapPoint[] = [
@@ -150,44 +150,57 @@ export default function VanPage() {
 
   return (
     <div className="mx-auto max-w-md space-y-4">
-      <div className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-semibold">Van {vanId}</h1>
-        <span role="status" className={`text-sm ${conn === ConnectionState.Connected ? 'text-green-700' : 'text-amber-700'}`}>
+      <div className="flex items-center justify-between">
+        <h1 className="page-title">Van {vanId}</h1>
+        <span role="status" className={`chip py-1.5 ${conn === ConnectionState.Connected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+          <span className={`dot ${conn === ConnectionState.Connected ? 'animate-pulse bg-emerald-500' : 'bg-amber-500'}`} aria-hidden="true" />
           {conn === ConnectionState.Connected ? 'Live' : `Not live (${conn})`}
         </span>
       </div>
-      {van && <p>{van.status} · {van.onboard}/{van.seats} on board</p>}
-      {message && <p role="alert" className="rounded bg-amber-50 px-3 py-2 text-amber-900">{message}</p>}
+      {van && (
+        <div className="card flex items-center gap-3 p-3 text-sm">
+          <span className="chip">{van.status}</span>
+          <div className="flex flex-1 gap-1" aria-hidden="true">
+            {Array.from({ length: van.seats }, (_, i) => <span key={i} className={`h-2 flex-1 rounded-full ${i < van.onboard ? 'bg-ink' : 'bg-slate-200'}`} />)}
+          </div>
+          <span className="text-slate-600">{van.onboard}/{van.seats} on board</span>
+        </div>
+      )}
+      {message && <p role="alert" className="notice">{message}</p>}
 
       {van?.status === 'blocked' && (
-        <button className={`${big} bg-green-700 text-white`} disabled={busy}
+        <button className={`${big} bg-emerald-600 text-white hover:bg-emerald-700`} disabled={busy}
           onClick={() => act('I’m available', () => api().mutations.vanAvailable({ vanId }))}>
           I’m available
         </button>
       )}
 
       {spot && (spot.vanId === vanId || offered) ? (
-        <section aria-label="Job" className="space-y-3 rounded border border-slate-300 bg-white p-3">
-          <h2 className="text-xl font-semibold">{offered ? 'New job' : 'Your job'}: {spot.place}</h2>
-          {spot.synthetic && <span className="rounded bg-slate-200 px-1 text-sm">synthetic (replay)</span>}
-          <ul>
+        <section aria-label="Job" className={`card-pad space-y-4 ${offered ? 'ring-2 ring-lamp' : ''}`}>
+          <div className="space-y-1">
+            <p className="kicker !text-amber-600">{offered ? 'New job' : 'Your job'}</p>
+            <h2 className="text-2xl font-bold text-ink">{spot.place}</h2>
+            {spot.synthetic && <span className="chip">synthetic (replay)</span>}
+          </div>
+          <ul className="divide-y divide-slate-100 rounded-xl bg-slate-50 px-3">
             {spot.groups.map((g, i) => (
-              <li key={i}>
-                {g.count} {g.category}{g.elderly ? ' (elderly)' : ''}: {heldAt(g) ? `bed booked at ${heldAt(g)}` : 'no bed yet'}
+              <li key={i} className="flex flex-wrap justify-between gap-x-3 py-2">
+                <b className="text-ink">{g.count} {g.category}{g.elderly ? ' (elderly)' : ''}</b>
+                <span className={heldAt(g) ? 'text-emerald-700' : 'text-slate-500'}>{heldAt(g) ? `bed booked at ${heldAt(g)}` : 'no bed yet'}</span>
               </li>
             ))}
           </ul>
-          {spot.risk.injured > 0 && <p className="font-semibold text-red-700">Injured: call 112 if the person is hurt or not responding.</p>}
+          {spot.risk.injured > 0 && <p className="danger font-semibold">Injured: call 112 if the person is hurt or not responding.</p>}
 
           {offered && (
             <>
               {voice && (
                 <div className="space-y-1">
-                  <p lang="hi-Latn" className="italic">{voice.text}</p>
+                  <p lang="hi-Latn" className="rounded-xl bg-lamp-soft px-3 py-2 italic text-amber-900">🔊 {voice.text}</p>
                   <audio ref={audio} controls src={voice.url} className="w-full" aria-label="Hindi job instruction" />
                 </div>
               )}
-              <button className={`${big} bg-slate-900 text-white`} disabled={busy}
+              <button className={`${big} bg-ink text-white hover:bg-night`} disabled={busy}
                 onClick={() => act('Accept', () => api().mutations.acceptOffer({ spotId: spot.id, vanId }))}>
                 Accept
               </button>
@@ -195,36 +208,36 @@ export default function VanPage() {
           )}
 
           {spot.status === 'assigned' && (
-            <form onSubmit={pickup} className="space-y-2">
-              <h3 className="font-semibold">Picked up: how many people are actually here?</h3>
+            <form onSubmit={pickup} className="space-y-3">
+              <h3 className="font-semibold text-ink">Picked up: how many people are actually here?</h3>
               {spot.groups.map((g, i) => (
                 <label key={i} className="flex items-center justify-between gap-2">
                   <span>{g.category}{g.elderly ? ' (elderly)' : ''}, reported {g.count}</span>
-                  <input type="number" min={0} max={20} required className="w-20 rounded border border-slate-300 px-2 py-2 text-lg"
+                  <input type="number" min={0} max={20} required className="field w-20 text-center text-lg"
                     value={counts[i] ?? g.count} onChange={(e) => setCounts((c) => c.map((x, j) => (j === i ? Number(e.target.value) : x)))} />
                 </label>
               ))}
-              <button className={`${big} bg-slate-900 text-white`} disabled={busy || counts.every((c) => c === 0)}>Picked up</button>
+              <button className={`${big} bg-ink text-white hover:bg-night`} disabled={busy || counts.every((c) => c === 0)}>Picked up</button>
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" className={`${big} border border-slate-300`} disabled={busy} onClick={() => outcome('not_found', 'Nobody there')}>Nobody there</button>
-                <button type="button" className={`${big} border border-slate-300`} disabled={busy} onClick={() => outcome('refused', 'Refused')}>Refused (blanket given)</button>
+                <button type="button" className={`${big} border border-slate-300 bg-white text-base`} disabled={busy} onClick={() => outcome('not_found', 'Nobody there')}>Nobody there</button>
+                <button type="button" className={`${big} border border-slate-300 bg-white text-base`} disabled={busy} onClick={() => outcome('refused', 'Refused')}>Refused (blanket given)</button>
               </div>
             </form>
           )}
 
           {spot.status === 'picked' && (
             <div className="grid grid-cols-2 gap-2">
-              <button className={`${big} bg-green-700 text-white`} disabled={busy} onClick={() => outcome('inside', 'Inside')}>Inside the shelter</button>
-              <button className={`${big} border border-slate-300`} disabled={busy} onClick={() => outcome('hospital', 'Hospital')}>Taken to hospital</button>
+              <button className={`${big} bg-emerald-600 text-white hover:bg-emerald-700`} disabled={busy} onClick={() => outcome('inside', 'Inside')}>Inside the shelter</button>
+              <button className={`${big} border border-slate-300 bg-white text-base`} disabled={busy} onClick={() => outcome('hospital', 'Hospital')}>Taken to hospital</button>
             </div>
           )}
-          <p className="text-sm text-slate-600">{spot.statusLine}</p>
+          <p className="text-sm text-slate-500">“{spot.statusLine}”</p>
         </section>
       ) : (
-        van && van.status !== 'blocked' && <p>No job right now. New jobs appear here with a Hindi voice instruction.</p>
+        van && van.status !== 'blocked' && <p className="card-pad text-center text-slate-600">No job right now. New jobs appear here with a Hindi voice instruction.</p>
       )}
 
-      <Map points={points} center={spot ? [spot.lat, spot.lng] : van ? [van.lat, van.lng] : undefined} className="h-72 w-full rounded border border-slate-200" />
+      <Map points={points} center={spot ? [spot.lat, spot.lng] : van ? [van.lat, van.lng] : undefined} className="h-72 w-full rounded-2xl border border-slate-200" />
     </div>
   );
 }
