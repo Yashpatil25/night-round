@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Shelter } from '@shared/types';
 import Compare from './_components/Compare';
 import Player from './_components/Player';
+import { HowTo } from '../components/Guide';
 import { DEFAULT_NIGHT, fixtureMode, listShelters, NIGHTS, ReplayError, SEEDS, simulateNight, type SimAnswer, type Strategy } from './_lib/api';
 
 const nightLabel = (d: string) => new Date(`${d}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -47,64 +48,89 @@ export default function Replay() {
   const shown = answer && answer.date === date && answer.seed === seed && answer.strategy === strategy;
 
   return (
-    <div className="space-y-4">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">Replay a real night</h1>
-        <p className="max-w-3xl">
+    <div className="space-y-6">
+      <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-ink via-night to-[#1d2a52] px-6 py-8 text-white sm:px-10">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-60 w-60 rounded-full bg-lamp/20 blur-3xl" />
+        <p className="kicker">Replay · no sign-in</p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Replay a real night</h1>
+        <p className="mt-3 max-w-3xl text-slate-300">
           11:40 PM in Old Delhi. The night desk has a list of reports, 3 rescue vans and 15 shelters that are filling up. Watch Night Round
           decide, minute by minute: who to reach first, which bed to hold, which van to send, and what happens when a van goes silent.
         </p>
-        <p className="max-w-3xl text-sm text-slate-600">
-          <b>What&apos;s real:</b> the DUSIB shelters, their capacities and last-night occupancy, and that night&apos;s hourly temperatures.{' '}
-          <b>What&apos;s synthetic:</b> the reports (a seeded generator, labelled synthetic). No names, no photos. No AI decides anything: fixed rules do.
-        </p>
-        {devFixture && <p className="rounded bg-fuchsia-50 px-2 py-1 text-sm text-fuchsia-900">Dev fixture mode: local files, not AWS. Never the submitted path.</p>}
+        <div className="mt-4 grid max-w-3xl gap-2 text-sm sm:grid-cols-2">
+          <p className="rounded-xl bg-white/5 px-3 py-2 text-slate-300 ring-1 ring-white/10">
+            <b className="text-white">What&apos;s real:</b> the DUSIB shelters, their capacities and last-night occupancy, and that night&apos;s hourly temperatures.
+          </p>
+          <p className="rounded-xl bg-white/5 px-3 py-2 text-slate-300 ring-1 ring-white/10">
+            <b className="text-white">What&apos;s synthetic:</b> the reports (a seeded generator, labelled synthetic). No names, no photos. No AI decides anything: fixed rules do.
+          </p>
+        </div>
+        {devFixture && <p className="mt-3 rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-sm text-fuchsia-100">Dev fixture mode: local files, not AWS. Never the submitted path.</p>}
+        {!started && (
+          <div className="mt-6 flex flex-wrap items-center gap-4">
+            <button className="btn-accent btn-lg" onClick={() => load()}>
+              ▶ Replay a real night
+            </button>
+            <span className="text-sm text-slate-400">Takes a few seconds · runs on AWS Lambda · no sign-in</span>
+          </div>
+        )}
       </header>
 
-      {!started && (
-        <button className="rounded-lg bg-slate-900 px-6 py-3 text-lg font-semibold text-white shadow hover:bg-slate-700" onClick={() => load()}>
-          Replay a real night
-        </button>
-      )}
-
       {started && (
-        <div className="flex flex-wrap items-end gap-3 text-sm">
-          <label>
-            <span className="block">Night</span>
-            <select className="rounded border border-slate-300 px-2 py-1" value={date} onChange={(e) => choose(e.target.value, seed, strategy)}>
+        <div className="card flex flex-wrap items-end gap-4 p-4 text-sm">
+          <label className="space-y-1">
+            <span className="label block">Night</span>
+            <select className="select" value={date} onChange={(e) => choose(e.target.value, seed, strategy)}>
               {NIGHTS.map((d) => <option key={d} value={d}>{nightLabel(d)}</option>)}
             </select>
           </label>
-          <label>
-            <span className="block">Synthetic reports (seed)</span>
-            <select className="rounded border border-slate-300 px-2 py-1" value={seed} onChange={(e) => choose(date, Number(e.target.value), strategy)}>
+          <label className="space-y-1">
+            <span className="label block">Synthetic reports (seed)</span>
+            <select className="select" value={seed} onChange={(e) => choose(date, Number(e.target.value), strategy)}>
               {SEEDS.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </label>
-          <fieldset className="flex items-center gap-3">
-            <legend className="block">Dispatch</legend>
-            {(['nr', 'base'] as const).map((st) => (
-              <label key={st} className="flex items-center gap-1">
-                <input type="radio" name="strategy" checked={strategy === st} onChange={() => choose(date, seed, st)} /> {STRATEGY[st]}
-              </label>
-            ))}
+          <fieldset className="space-y-1">
+            <legend className="label mb-1 block">Dispatch</legend>
+            <div className="inline-flex rounded-xl bg-slate-100 p-1">
+              {(['nr', 'base'] as const).map((st) => (
+                <label key={st} className={`cursor-pointer rounded-lg px-3 py-1.5 font-medium transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-lamp ${strategy === st ? 'bg-white text-ink shadow-sm' : 'text-slate-600 hover:text-ink'}`}>
+                  <input type="radio" name="strategy" className="sr-only" checked={strategy === st} onChange={() => choose(date, seed, st)} /> {STRATEGY[st]}
+                </label>
+              ))}
+            </div>
           </fieldset>
-          {loading && <span role="status" className="text-slate-600">Asking AWS Lambda (simulateNight)…</span>}
+          {loading && (
+            <span role="status" className="flex items-center gap-2 pb-2 text-slate-600">
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-slate-300 border-t-ink" aria-hidden="true" />
+              Asking AWS Lambda (simulateNight)…
+            </span>
+          )}
         </div>
       )}
 
+      {started && (
+        <HowTo title="How to watch this night">
+          <p><b>1. Press Play.</b> The night runs from 22:00 to 04:00, one night-minute per second at 60×. Drag the slider to jump.</p>
+          <p><b>2. It stops at key moments</b> (a repeat report, a van going silent, a bed released) and explains what happened and why. Press <b>Continue</b>.</p>
+          <p><b>3. Read the map:</b> coloured dots are people waiting (blue fine, amber not accepted yet, red stuck), green dots are shelters, pins are vans.</p>
+          <p><b>4. Want the big picture?</b> Open <b>Compare the whole night</b> to see Night Round against &ldquo;send the nearest van&rdquo; over 20 nights.</p>
+          <p className="text-slate-500">Change the night, the set of synthetic reports (seed) or the dispatch rule above: it replays straight away.</p>
+        </HowTo>
+      )}
+
       {error && (
-        <p role="alert" className="rounded bg-amber-50 px-3 py-2 text-amber-900">
-          {error} <button className="underline" onClick={() => load()}>Try again</button>
+        <p role="alert" className="notice">
+          {error} <button className="font-semibold underline" onClick={() => load()}>Try again</button>
         </p>
       )}
 
       {started && (
         <>
-          <div role="tablist" aria-label="View" className="flex gap-1 border-b border-slate-200">
+          <div role="tablist" aria-label="View" className="inline-flex rounded-xl bg-slate-200/70 p-1">
             {([['replay', 'Replay'], ['compare', 'Compare the whole night']] as const).map(([id, label]) => (
               <button key={id} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} id={`tab-${id}`}
-                className={`-mb-px rounded-t border px-3 py-1.5 text-sm ${tab === id ? 'border-slate-200 border-b-white bg-white font-semibold' : 'border-transparent text-slate-600'}`}
+                className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition ${tab === id ? 'bg-white text-ink shadow-sm' : 'text-slate-600 hover:text-ink'}`}
                 onClick={() => setTab(id)}>
                 {label}
               </button>
@@ -115,9 +141,10 @@ export default function Replay() {
               : answer && shelters ? (
                 <>
                   {!shown && <p className="mb-2 text-sm text-slate-600">Loading your new choice; still showing the previous night.</p>}
-                  <p className="mb-2 text-sm">
-                    <b>{nightLabel(answer.date)}</b> · seed {answer.seed} · <b>{STRATEGY[answer.strategy]}</b> ·{' '}
-                    <span className="rounded bg-slate-200 px-1">synthetic reports</span>
+                  <p className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+                    <b>{nightLabel(answer.date)}</b><span className="muted">·</span>seed {answer.seed}<span className="muted">·</span>
+                    <b>{STRATEGY[answer.strategy]}</b>
+                    <span className="chip">synthetic reports</span>
                   </p>
                   <Player answer={answer} shelters={shelters} />
                 </>

@@ -75,27 +75,27 @@ export default function Player({ answer, shelters }: { answer: SimAnswer; shelte
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Clock and controls */}
-      <div className="flex flex-wrap items-center gap-3 rounded border border-slate-200 bg-white p-3">
-        <div className="mr-2">
-          <div className="text-3xl font-semibold tabular-nums" aria-live="off">{clockLabel(clock)}</div>
-          <div className="text-xs text-slate-600">{tempC !== undefined ? `${tempC} °C (Open-Meteo archive)` : 'temperature n/a'}</div>
+      <div className="card flex flex-wrap items-center gap-4 p-4">
+        <div className="mr-2 rounded-xl bg-ink px-4 py-2 text-white">
+          <div className="font-mono text-3xl font-semibold tabular-nums" aria-live="off">{clockLabel(clock)}</div>
+          <div className="text-xs text-slate-400">{tempC !== undefined ? `${tempC} °C (Open-Meteo archive)` : 'temperature n/a'}</div>
         </div>
-        <button className="rounded bg-slate-900 px-4 py-2 text-white" onClick={() => { if (ended) jump(0); setStop(null); setPlaying(!playing); }}>
-          {playing ? 'Pause' : ended ? 'Play again' : 'Play'}
+        <button className="btn-primary min-w-28" onClick={() => { if (ended) jump(0); setStop(null); setPlaying(!playing); }}>
+          {playing ? '❚❚ Pause' : ended ? '↺ Play again' : '▶ Play'}
         </button>
-        <button className="rounded border border-slate-300 px-3 py-2 disabled:opacity-50" disabled={!nextStop}
+        <button className="btn-ghost" disabled={!nextStop}
           onClick={() => { if (nextStop) { jump(nextStop.min, nextStop); setPlaying(false); } }}>
-          Next key moment
+          Next key moment →
         </button>
-        <label className="flex items-center gap-1 text-sm">
+        <label className="flex items-center gap-2 text-sm text-slate-600">
           Speed
-          <select className="rounded border border-slate-300 px-1 py-1" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+          <select className="select py-1.5" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
             {SPEEDS.map((s) => <option key={s} value={s}>{s * 60}×</option>)}
           </select>
         </label>
-        <label className="flex items-center gap-1 text-sm">
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
           <input type="checkbox" checked={pauseAtMoments} onChange={(e) => setPauseAtMoments(e.target.checked)} />
           Pause at key moments
         </label>
@@ -107,57 +107,74 @@ export default function Player({ answer, shelters }: { answer: SimAnswer; shelte
         </label>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-5 lg:grid-cols-3">
         <div className="space-y-2 lg:col-span-2">
-          <Map points={points} zoom={13} className="h-[26rem] w-full rounded border border-slate-200" />
-          <p className="text-xs text-slate-600">
-            Green: DUSIB shelters · blue / amber / red dots: people waiting (by alert) · pins: the 3 vans. Hover for details.
+          <Map points={points} zoom={13} className="h-[26rem] w-full rounded-2xl border border-slate-200" />
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+            <span><i className="dot mr-1 bg-green-700" />DUSIB shelters</span>
+            <span><i className="dot mr-1 bg-blue-600" /><i className="dot mr-1 bg-amber-600" /><i className="dot mr-1 bg-red-600" />people waiting (by alert)</span>
+            <span>📍 the 3 vans</span>
+            <span className="muted">Hover for details.</span>
           </p>
         </div>
 
         {/* What just happened */}
-        <section aria-labelledby="what-h" aria-live="polite" className="space-y-2 rounded border border-slate-200 bg-white p-3 text-sm">
-          <h2 id="what-h" className="text-base font-semibold">{stop ? `Key moment · ${clockLabel(stop.min)}` : 'What just happened'}</h2>
+        <section aria-labelledby="what-h" aria-live="polite" className={`card-pad space-y-3 text-sm ${stop ? 'ring-2 ring-lamp' : ''}`}>
+          <h2 id="what-h" className="flex items-center gap-2 section-title">
+            {stop && <span className="dot bg-lamp" aria-hidden="true" />}
+            {stop ? `Key moment · ${clockLabel(stop.min)}` : 'What just happened'}
+          </h2>
           {stop ? stop.moments.map((m) => {
             const e = night.events.find((x) => x.id === m.eventId);
             const s = spotById(e?.spotId);
             return (
-              <article key={m.eventId} className="rounded bg-amber-50 p-2">
-                <h3 className="font-semibold">{m.title}</h3>
-                <p>{m.why}</p>
-                {e && <p className="mt-1 text-slate-700"><span className="text-slate-500">{hhmm(e.t)}</span> {e.text}</p>}
-                {s && <p className="mt-1">The reporter&apos;s status line: <b>&ldquo;{s.statusLine}&rdquo;</b></p>}
+              <article key={m.eventId} className="rounded-xl bg-lamp-soft p-3">
+                <h3 className="font-semibold text-ink">{m.title}</h3>
+                <p className="mt-1 text-slate-700">{m.why}</p>
+                {e && <p className="mt-2 text-slate-700"><span className="font-mono text-xs text-slate-500">{hhmm(e.t)}</span> {e.text}</p>}
+                {s && <p className="mt-2">The reporter&apos;s status line: <b>&ldquo;{s.statusLine}&rdquo;</b></p>}
               </article>
             );
           }) : latest ? (
-            <ul className="space-y-1">
-              {events.slice(-3).reverse().map((e) => <li key={e.id}><span className="text-slate-500">{hhmm(e.t)}</span> {e.text}</li>)}
+            <ul className="space-y-2">
+              {events.slice(-3).reverse().map((e, i) => (
+                <li key={e.id} className={`border-l-2 pl-3 ${i === 0 ? 'border-ink' : 'border-slate-200 text-slate-600'}`}>
+                  <span className="font-mono text-xs text-slate-500">{hhmm(e.t)}</span> {e.text}
+                </li>
+              ))}
             </ul>
-          ) : <p>The night starts at 22:00. Reports arrive from about 22:10.</p>}
-          {stop && <button className="rounded bg-slate-900 px-3 py-1 text-white" onClick={() => { setStop(null); setPlaying(true); }}>Continue</button>}
+          ) : <p className="text-slate-600">The night starts at 22:00. Reports arrive from about 22:10.</p>}
+          {stop && <button className="btn-primary w-full" onClick={() => { setStop(null); setPlaying(true); }}>Continue ▶</button>}
           {ended && <p className="font-medium">04:00: the rescue teams&apos; shift is over.</p>}
         </section>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-5 lg:grid-cols-3">
         {/* Queue */}
-        <section aria-labelledby="queue-h" className="space-y-2 lg:col-span-2">
-          <h2 id="queue-h" className="font-semibold">Cases, highest risk first ({q.length} open)</h2>
-          {q.length === 0 && <p className="text-sm text-slate-600">No open cases right now.</p>}
+        <section aria-labelledby="queue-h" className="space-y-3 lg:col-span-2">
+          <h2 id="queue-h" className="section-title">Cases, highest risk first <span className="chip ml-1">{q.length} open</span></h2>
+          <p className="text-xs text-slate-500">The number on each case is its <b>risk score</b>, from fixed rules: who they are, the cold, how long they have waited. Higher is reached first; <b className="text-red-700">50 or more is high risk</b>.</p>
+          {q.length === 0 && <p className="card-pad text-sm text-slate-600">No open cases right now.</p>}
           <ul className="space-y-2">
             {q.slice(0, 8).map((s: Spot) => (
-              <li key={s.id} className="rounded border border-slate-200 bg-white p-2 text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <b>{s.place}</b>
-                  <span>{people(s)}</span>
-                  <span className="text-slate-600">{STATUS_TEXT[s.status] ?? s.status}{s.vanId ? ` · ${vanName(s.vanId)}` : ''}</span>
-                  {ALERT_TEXT[s.alert] && <span className="rounded px-1 text-white" style={{ background: ALERT_COLOR[s.alert] }}>{ALERT_TEXT[s.alert]}</span>}
+              <li key={s.id} className="card flex gap-3 p-3 text-sm">
+                <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl text-lg font-bold ${s.risk.total >= 50 ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-700'}`}
+                  title="Risk score">
+                  {Math.round(s.risk.total)}
                 </div>
-                <p>
-                  <b>Risk {Math.round(s.risk.total)}</b>{s.risk.total >= 50 && ' (high)'}{' '}
-                  <span className="text-slate-600">= who {s.risk.who} + cold {s.risk.cold} + waiting {s.risk.wait} + extra people {s.risk.extra} + injured {s.risk.injured}</span>
-                </p>
-                {s.risk.injured > 0 && <p className="text-red-700">Injured: call 112 if the person is hurt or not responding.</p>}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <b className="text-ink">{s.place}</b>
+                    <span>{people(s)}</span>
+                    {ALERT_TEXT[s.alert] && <span className="chip text-white" style={{ background: ALERT_COLOR[s.alert] }}>{ALERT_TEXT[s.alert]}</span>}
+                  </div>
+                  <p className="text-slate-600">{STATUS_TEXT[s.status] ?? s.status}{s.vanId ? ` · ${vanName(s.vanId)}` : ''}</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    <b className="text-slate-700">Risk {Math.round(s.risk.total)}</b>{s.risk.total >= 50 && ' (high)'}{' '}
+                    = who {s.risk.who} + cold {s.risk.cold} + waiting {s.risk.wait} + extra people {s.risk.extra} + injured {s.risk.injured}
+                  </p>
+                  {s.risk.injured > 0 && <p className="mt-1 font-medium text-red-700">Injured: call 112 if the person is hurt or not responding.</p>}
+                </div>
               </li>
             ))}
           </ul>
@@ -165,52 +182,67 @@ export default function Player({ answer, shelters }: { answer: SimAnswer; shelte
         </section>
 
         {/* Vans */}
-        <section aria-labelledby="vans-h" className="space-y-2">
-          <h2 id="vans-h" className="font-semibold">Vans (6 seats each)</h2>
+        <section aria-labelledby="vans-h" className="space-y-3">
+          <h2 id="vans-h" className="section-title">Vans <span className="muted font-normal">(6 seats each)</span></h2>
           {snap.vans.map((v) => (
-            <div key={v.id} className="rounded border border-slate-200 bg-white p-2 text-sm">
-              <b>{vanName(v.id)}</b>{' '}
-              <span className={v.status === 'blocked' ? 'font-medium text-red-700' : ''}>{VAN_TEXT[v.status] ?? v.status}</span>
-              <span className="text-slate-600"> · {v.onboard}/{v.seats} on board{spotById(v.spotId) ? ` · ${spotById(v.spotId)!.place}` : ''}</span>
+            <div key={v.id} className={`card p-3 text-sm ${v.status === 'blocked' ? 'border-red-200 bg-red-50/50' : ''}`}>
+              <div className="flex items-center justify-between gap-2">
+                <b className="text-ink">{vanName(v.id)}</b>
+                <span className={`chip ${v.status === 'blocked' ? 'bg-red-100 text-red-700' : v.status === 'idle' ? 'bg-emerald-50 text-emerald-700' : 'bg-sky-50 text-sky-700'}`}>
+                  {VAN_TEXT[v.status] ?? v.status}
+                </span>
+              </div>
+              <div className="mt-2 flex gap-1" aria-label={`${v.onboard} of ${v.seats} seats taken`}>
+                {Array.from({ length: v.seats }, (_, i) => <span key={i} className={`h-1.5 flex-1 rounded-full ${i < v.onboard ? 'bg-ink' : 'bg-slate-200'}`} />)}
+              </div>
+              <p className="mt-1 text-xs text-slate-600">{v.onboard}/{v.seats} on board{spotById(v.spotId) ? ` · ${spotById(v.spotId)!.place}` : ''}</p>
             </div>
           ))}
         </section>
       </div>
 
       {/* Shelters */}
-      <section aria-labelledby="shelters-h" className="space-y-2">
-        <h2 id="shelters-h" className="font-semibold">Shelters: free beds are estimated from DUSIB&apos;s last nightly report, never live</h2>
-        <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <section aria-labelledby="shelters-h" className="space-y-3">
+        <h2 id="shelters-h" className="section-title">Shelters <span className="muted font-normal">· free beds are estimated from DUSIB&apos;s last nightly report, never live</span></h2>
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {shelters.map((s) => {
             const c = snap.shelters[s.id], free = estimatedFree(s, c), pct = (n: number) => `${(100 * n) / Math.max(1, s.capacity)}%`;
             return (
-              <li key={s.id} className="rounded border border-slate-200 bg-white p-2 text-sm">
-                <div className="flex justify-between gap-2"><b className="truncate" title={s.name}>{shortName(s)}</b><span className="shrink-0 text-slate-600">{s.type}</span></div>
-                <div className="mt-1 flex h-2 overflow-hidden rounded bg-slate-100" aria-hidden="true">
+              <li key={s.id} className="card p-3 text-sm">
+                <div className="flex items-baseline justify-between gap-2">
+                  <b className="truncate text-ink" title={s.name}>{shortName(s)}</b>
+                  <span className="chip shrink-0">{s.type}</span>
+                </div>
+                <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
                   <div className="bg-slate-400" style={{ width: pct(Math.min(s.capacity, s.lastNightOccupied)) }} />
                   <div className="bg-sky-600" style={{ width: pct(c?.checkedIn ?? 0) }} />
                   <div className="bg-amber-500" style={{ width: pct(c?.held ?? 0) }} />
                 </div>
-                <p className="text-xs text-slate-600">
-                  {c?.checkedIn ?? 0} in tonight · {c?.held ?? 0} held · about {free} of {s.capacity} free (DUSIB, {s.occupancyDate})
+                <p className="mt-1.5 text-xs text-slate-600">
+                  {c?.checkedIn ?? 0} in tonight · {c?.held ?? 0} held · <b className="text-slate-800">about {free} of {s.capacity} free</b> (DUSIB, {s.occupancyDate})
                 </p>
               </li>
             );
           })}
         </ul>
-        <p className="text-xs text-slate-600">Grey: occupied last night · blue: brought in tonight · amber: held for someone on the way.</p>
+        <p className="flex flex-wrap gap-x-4 text-xs text-slate-600">
+          <span><i className="dot mr-1 bg-slate-400" />occupied last night</span>
+          <span><i className="dot mr-1 bg-sky-600" />brought in tonight</span>
+          <span><i className="dot mr-1 bg-amber-500" />held for someone on the way</span>
+        </p>
       </section>
 
       <AwsPanel answer={answer} current={latest} />
 
       {/* Event log */}
-      <section aria-labelledby="log-h">
-        <h2 id="log-h" className="font-semibold">Event log ({events.length})</h2>
-        <ol className="mt-1 max-h-72 overflow-y-auto rounded border border-slate-200 bg-white p-2 text-sm">
+      <section aria-labelledby="log-h" className="space-y-3">
+        <h2 id="log-h" className="section-title">Event log <span className="chip ml-1">{events.length}</span></h2>
+        <ol className="card max-h-72 divide-y divide-slate-100 overflow-y-auto px-4 py-1 text-sm">
           {events.slice().reverse().map((e) => (
-            <li key={e.id} className="border-b border-slate-50 py-0.5">
-              <span className="tabular-nums text-slate-500">{hhmm(e.t)}</span> {e.text}{' '}
-              <span className="text-xs text-slate-500">[{e.service}]</span>
+            <li key={e.id} className="flex gap-3 py-1.5">
+              <span className="shrink-0 font-mono text-xs leading-5 text-slate-500">{hhmm(e.t)}</span>
+              <span className="flex-1">{e.text}</span>
+              <span className="shrink-0 text-right text-xs leading-5 text-slate-400">{e.service}</span>
             </li>
           ))}
         </ol>

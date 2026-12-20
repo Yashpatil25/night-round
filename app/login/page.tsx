@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { confirmSignIn, signIn, signOut } from 'aws-amplify/auth';
 import { whoAmI, type Who } from '../lib/session';
 
-const input = 'w-full rounded border border-slate-300 px-3 py-2';
+const input = 'field';
 
 // Sign-in only, no sign-up anywhere: the team creates every account (self sign-up is off in the user pool).
 export default function Login() {
@@ -45,18 +45,18 @@ export default function Login() {
     }
   }
 
-  if (who === undefined) return <p>Checking sign-in…</p>;
+  if (who === undefined) return <p className="text-center text-slate-500">Checking sign-in…</p>;
 
   if (who) {
     return (
-      <div className="max-w-md space-y-3">
-        <h1 className="text-2xl font-semibold">Signed in</h1>
-        <p>{who.email} ({who.groups.join(', ') || 'no group'})</p>
-        <ul className="list-disc pl-6">
-          {who.groups.includes('desk') && <li><Link className="underline" href="/desk">Night desk</Link></li>}
-          {who.groups.includes('van') && <li><Link className="underline" href="/van">Van {who.vanId}</Link></li>}
-        </ul>
-        <button className="rounded border border-slate-300 px-3 py-2" onClick={async () => { await signOut(); setWho(null); }}>
+      <div className="card-pad mx-auto max-w-md space-y-4">
+        <h1 className="page-title">Signed in</h1>
+        <p className="text-slate-600">{who.email} <span className="chip">{who.groups.join(', ') || 'no group'}</span></p>
+        <div className="flex flex-wrap gap-2">
+          {who.groups.includes('desk') && <Link className="btn-primary" href="/desk">Open the night desk →</Link>}
+          {who.groups.includes('van') && <Link className="btn-primary" href="/van">Open van {who.vanId} →</Link>}
+        </div>
+        <button className="btn-ghost" onClick={async () => { await signOut(); setWho(null); }}>
           Sign out
         </button>
       </div>
@@ -64,30 +64,40 @@ export default function Login() {
   }
 
   return (
-    <form onSubmit={submit} className="max-w-md space-y-4">
-      <h1 className="text-2xl font-semibold">Sign in</h1>
-      <p className="text-sm text-slate-600">For the night desk and van crews. Accounts are made by the team; there is no sign-up.</p>
+    <form onSubmit={submit} className="card-pad mx-auto mt-4 max-w-md space-y-5 sm:p-8">
+      <div className="space-y-1">
+        <p className="kicker !text-amber-600">Night desk · van crews</p>
+        <h1 className="page-title">Sign in</h1>
+      </div>
+      <p className="text-sm text-slate-600">
+        For the night desk and van crews. After signing in you go straight to your screen: the desk to the night desk, a crew to its van.
+        Accounts are made by the team; there is no sign-up.
+      </p>
       {newPassword === null ? (
         <>
           <label className="block space-y-1">
-            <span>Email</span>
+            <span className="text-sm font-medium text-slate-700">Email</span>
             <input className={input} type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
           </label>
           <label className="block space-y-1">
-            <span>Password</span>
+            <span className="text-sm font-medium text-slate-700">Password</span>
             <input className={input} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
           </label>
         </>
       ) : (
         <label className="block space-y-1">
-          <span>Choose a new password (first sign-in)</span>
+          <span className="text-sm font-medium text-slate-700">Choose a new password (first sign-in)</span>
           <input className={input} type="password" autoComplete="new-password" required minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
         </label>
       )}
-      {error && <p role="alert" className="text-red-700">{error}</p>}
-      <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>
+      {error && <p role="alert" className="danger">{error}</p>}
+      <button className="btn-primary btn-lg w-full" disabled={busy}>
         {busy ? 'Signing in…' : 'Sign in'}
       </button>
+      <p className="text-center text-sm text-slate-500">
+        No account? You can still <Link className="font-semibold text-ink underline" href="/replay">replay a real night</Link> or{' '}
+        <Link className="font-semibold text-ink underline" href="/report">report someone</Link>.
+      </p>
     </form>
   );
 }
