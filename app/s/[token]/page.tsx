@@ -5,6 +5,17 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { getStatus, type Status } from '../../report/_lib/api';
 import { looksLikeToken } from '../../report/_lib/report';
+import { Steps } from '../../components/Guide';
+
+/** Where a status line sits on the usual path; null for any other line (a refusal, nobody found), which shows no steps. */
+const STAGES = ['Reported', 'Van on the way', 'Picked up', 'Inside'];
+function stageOf(line: string): number | null {
+  if (/inside\.$/i.test(line)) return 3;
+  if (/^picked up/i.test(line)) return 2;
+  if (/is on the way\.$/i.test(line)) return 1;
+  if (/^reported\./i.test(line)) return 0;
+  return null;
+}
 
 /** shared/api.md: polling every 30 s is fine (one index query + one read, not capped). */
 const POLL_MS = 30_000;
@@ -60,7 +71,10 @@ export default function StatusPage() {
       ) : status === undefined ? (
         <p className="text-slate-600" role="status">Checking…</p>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
+          {stageOf(status.statusLine) !== null && (
+            <div className="flex justify-center"><Steps label="Report progress" steps={STAGES} current={stageOf(status.statusLine)! === 3 ? 4 : stageOf(status.statusLine)!} /></div>
+          )}
           <p role="status" aria-live="polite" className={`rounded-3xl px-6 py-10 text-2xl font-bold shadow-sm ${status.done ? 'bg-emerald-600 text-white' : 'bg-ink text-white'}`}>
             {status.statusLine}
           </p>

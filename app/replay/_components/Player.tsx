@@ -153,6 +153,7 @@ export default function Player({ answer, shelters }: { answer: SimAnswer; shelte
         {/* Queue */}
         <section aria-labelledby="queue-h" className="space-y-3 lg:col-span-2">
           <h2 id="queue-h" className="section-title">Cases, highest risk first <span className="chip ml-1">{q.length} open</span></h2>
+          <p className="text-xs text-slate-500">The number on each case is its <b>risk score</b>, from fixed rules: who they are, the cold, how long they have waited. Higher is reached first; <b className="text-red-700">50 or more is high risk</b>.</p>
           {q.length === 0 && <p className="card-pad text-sm text-slate-600">No open cases right now.</p>}
           <ul className="space-y-2">
             {q.slice(0, 8).map((s: Spot) => (

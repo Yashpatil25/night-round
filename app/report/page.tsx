@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { HOTSPOTS } from '@core';
 import type { Category, ReportFlags } from '@shared/types';
 import Map from '../components/Map';
+import { Steps } from '../components/Guide';
 import { ReportError, submitReport, type Receipt } from './_lib/api';
 import { applyKeywords, CATEGORY_LABEL, EMPTY_FORM, FLAG_LABEL, LIMITS, problems, summary, type ReportForm } from './_lib/report';
 
@@ -71,6 +72,7 @@ export default function ReportPage() {
       <header className="space-y-2">
         <p className="kicker !text-amber-600">Takes under a minute</p>
         <h1 className="page-title">Report someone out in the cold</h1>
+        <Steps label="Report progress" steps={['Where and who', 'Check', 'Sent']} current={step === 'form' ? 0 : step === 'confirm' ? 1 : 2} />
       </header>
       <p className="danger">
         <b>Emergency?</b> If someone is injured or not responding, call <a className="font-semibold underline" href="tel:112">112</a> first

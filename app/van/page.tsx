@@ -6,6 +6,7 @@ import { CONNECTION_STATE_CHANGE, ConnectionState, generateClient } from 'aws-am
 import { Hub } from 'aws-amplify/utils';
 import type { Schema } from '../../amplify/data/resource';
 import Map, { type MapPoint } from '../components/Map';
+import { Steps } from '../components/Guide';
 import { whoAmI, type Who } from '../lib/session';
 import { mergeShelters, upsert, useful } from '../desk/live';
 
@@ -169,10 +170,13 @@ export default function VanPage() {
       {message && <p role="alert" className="notice">{message}</p>}
 
       {van?.status === 'blocked' && (
-        <button className={`${big} bg-emerald-600 text-white hover:bg-emerald-700`} disabled={busy}
-          onClick={() => act('I’m available', () => api().mutations.vanAvailable({ vanId }))}>
-          I’m available
-        </button>
+        <div className="danger space-y-3">
+          <p><b>Paused: you get no new jobs.</b> A job wasn&apos;t accepted in time, so it went to another van. Tap below when your crew is ready again.</p>
+          <button className={`${big} bg-emerald-600 text-white hover:bg-emerald-700`} disabled={busy}
+            onClick={() => act('I’m available', () => api().mutations.vanAvailable({ vanId }))}>
+            I’m available
+          </button>
+        </div>
       )}
 
       {spot && (spot.vanId === vanId || offered) ? (
@@ -182,6 +186,8 @@ export default function VanPage() {
             <h2 className="text-2xl font-bold text-ink">{spot.place}</h2>
             {spot.synthetic && <span className="chip">synthetic (replay)</span>}
           </div>
+          <Steps label="Job progress" steps={['Offered', 'Accepted', 'Picked up', 'Inside']}
+            current={offered ? 0 : spot.status === 'assigned' ? 1 : spot.status === 'picked' ? 2 : 3} />
           <ul className="divide-y divide-slate-100 rounded-xl bg-slate-50 px-3">
             {spot.groups.map((g, i) => (
               <li key={i} className="flex flex-wrap justify-between gap-x-3 py-2">
@@ -204,12 +210,14 @@ export default function VanPage() {
                 onClick={() => act('Accept', () => api().mutations.acceptOffer({ spotId: spot.id, vanId }))}>
                 Accept
               </button>
+              <p className="text-center text-xs text-slate-500">The bed is already held. If you don&apos;t accept within 3 minutes the desk is alerted.</p>
             </>
           )}
 
           {spot.status === 'assigned' && (
             <form onSubmit={pickup} className="space-y-3">
               <h3 className="font-semibold text-ink">Picked up: how many people are actually here?</h3>
+              <p className="text-xs text-slate-500">Change the numbers if fewer or more people are here: extra beds are freed or booked for you.</p>
               {spot.groups.map((g, i) => (
                 <label key={i} className="flex items-center justify-between gap-2">
                   <span>{g.category}{g.elderly ? ' (elderly)' : ''}, reported {g.count}</span>
@@ -227,6 +235,7 @@ export default function VanPage() {
 
           {spot.status === 'picked' && (
             <div className="grid grid-cols-2 gap-2">
+              <p className="col-span-2 text-xs text-slate-500">Drive to the booked shelter. Tap when everyone is inside.</p>
               <button className={`${big} bg-emerald-600 text-white hover:bg-emerald-700`} disabled={busy} onClick={() => outcome('inside', 'Inside')}>Inside the shelter</button>
               <button className={`${big} border border-slate-300 bg-white text-base`} disabled={busy} onClick={() => outcome('hospital', 'Hospital')}>Taken to hospital</button>
             </div>

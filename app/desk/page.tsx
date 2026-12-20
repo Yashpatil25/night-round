@@ -6,6 +6,7 @@ import { CONNECTION_STATE_CHANGE, ConnectionState, generateClient } from 'aws-am
 import { Hub } from 'aws-amplify/utils';
 import type { Schema } from '../../amplify/data/resource';
 import Map, { type MapPoint } from '../components/Map';
+import { HowTo } from '../components/Guide';
 import { whoAmI, type Who } from '../lib/session';
 import { mergeShelters, nightOf, replayStopped, upsert, useful } from './live';
 
@@ -213,6 +214,13 @@ export default function Desk() {
       </div>
       {message && <p role="alert" className="notice">{message}</p>}
 
+      <HowTo title="How the night desk works">
+        <p><b>Cases</b> are people reported tonight, highest risk first. The number is the risk score (50 or more is high risk); the coloured edge is the alert: <b className="text-blue-700">blue</b> fine, <b className="text-amber-700">amber</b> a van hasn&apos;t accepted in 3 minutes, <b className="text-red-700">red</b> no van or no fitting bed.</p>
+        <p><b>The system acts by itself:</b> it holds a bed of the right type, offers the job to the nearest free van, and reassigns it if the van stays silent. You step in only when asked.</p>
+        <p><b>Your buttons:</b> <i>accepted by phone</i> when a crew calls in instead of tapping, <i>Mark available</i> when a paused van is ready again, and <i>Route</i> to draw a case&apos;s drive (van → person → shelter) on the map.</p>
+        <p className="text-slate-500">Pick another night with the Night box, or &ldquo;Running replay&rdquo; to jump to the Live replay.</p>
+      </HowTo>
+
       {notices.length > 0 && (
         <section aria-label="Notices" className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
           <h2 className="section-title text-amber-900">⚠ Notices</h2>
@@ -223,6 +231,12 @@ export default function Desk() {
       <div className="grid gap-5 lg:grid-cols-2">
         <div className="space-y-1">
           <Map points={points} line={route?.line} lineAttribution={route?.attribution} className="h-[28rem] w-full rounded-2xl border border-slate-200" />
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+            <span><i className="dot mr-1 bg-green-600" />shelters</span>
+            <span><i className="dot mr-1 bg-blue-600" /><i className="dot mr-1 bg-amber-600" /><i className="dot mr-1 bg-red-600" />open cases (by alert)</span>
+            <span>📍 vans</span>
+            <span className="muted">Hover a dot for details.</span>
+          </p>
           {route && <p className="rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-900" role="status">{route.text}</p>}
         </div>
         <section aria-label="Vans" className="space-y-2">
@@ -235,7 +249,7 @@ export default function Desk() {
               <span>{v.onboard}/{v.seats} on board</span>
               {v.spotId && <span className="text-slate-600">case {spots[v.spotId]?.place ?? v.spotId}</span>}
               {v.status === 'blocked' && (
-                <button className="btn-success ml-auto py-1.5" disabled={!!busy}
+                <button className="btn-success ml-auto py-1.5" disabled={!!busy} title="The crew is ready again: allow new jobs"
                   onClick={() => act(`Mark ${v.id} available`, () => api().mutations.vanAvailable({ vanId: v.id }))}>
                   Mark available
                 </button>
@@ -247,7 +261,7 @@ export default function Desk() {
 
       <section aria-label="Cases" className="space-y-2">
         <h2 className="section-title">Cases, highest risk first <span className="chip ml-1">{spotList.filter((s) => ACTIVE.has(s.status)).length} open</span></h2>
-        {spotList.length === 0 && <p className="card-pad text-sm text-slate-600">No cases for night {night}.</p>}
+        {spotList.length === 0 && <p className="card-pad text-sm text-slate-600">No cases for night {night} yet. New reports appear here on their own; to see a demo, press <b>Running replay</b>.</p>}
         {stopped && <p role="status" className="rounded-xl bg-slate-200/70 px-4 py-3 text-sm">Replay stopped. Its cases are read-only: the run ended them, and its vans were freed.</p>}
         {spotList.map((s) => (
           <article key={s.id} className={`card border-l-4 p-4 text-sm ${ACTIVE.has(s.status) ? '' : 'opacity-60'}`} style={{ borderLeftColor: ACTIVE.has(s.status) ? alertColor(s) : '#cbd5e1' }}>
@@ -260,10 +274,10 @@ export default function Desk() {
               {s.vanId && <span>van {s.vanId}</span>}
               {stopped && ACTIVE.has(s.status) && <span className="ml-auto text-slate-600">replay stopped</span>}
               {!stopped && ACTIVE.has(s.status) && s.vanId && s.groups.some((g) => g.holdShelterId) && (
-                <button className="btn-ghost py-1.5" disabled={!!busy} onClick={() => showRoute(s)}>↗ Route</button>
+                <button className="btn-ghost py-1.5" disabled={!!busy} title="Draw the drive: van → person → booked shelter" onClick={() => showRoute(s)}>↗ Route</button>
               )}
               {!stopped && s.status === 'offered' && s.vanId && (
-                <button className="btn-primary ml-auto py-1.5" disabled={!!busy}
+                <button className="btn-primary ml-auto py-1.5" disabled={!!busy} title="The crew accepted by phone: mark it for them"
                   onClick={() => act(`Accept by phone for ${s.vanId}`, () => api().mutations.operatorAcceptByPhone({ spotId: s.id, vanId: s.vanId! }))}>
                   {s.vanId} accepted by phone
                 </button>

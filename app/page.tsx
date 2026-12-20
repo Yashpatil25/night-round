@@ -6,6 +6,15 @@ const STEPS = [
   ['3', 'No case is dropped', 'A van that doesn’t answer is escalated: amber at 3 minutes, reassigned at 5 or 10, and the bed stays with the person.'],
 ] as const;
 
+const PATHS = [
+  { href: '/replay', icon: '▶', who: 'Visitors and judges', title: 'Watch a real night', cta: 'Replay a night',
+    text: 'One click, no sign-in. See every decision Night Round makes on a real cold night in Old Delhi, explained step by step.' },
+  { href: '/report', icon: '✋', who: 'Passers-by', title: 'Report someone in the cold', cta: 'Make a report',
+    text: 'Say where, who and how many. No names, no photos. You get a link that tells you when they are inside.' },
+  { href: '/login', icon: '🚐', who: 'Night desk and van crews', title: 'Run tonight’s rescues', cta: 'Sign in',
+    text: 'The desk sees every case by risk and every van. Crews get their next job with a Hindi voice instruction.' },
+] as const;
+
 const AWS = ['Amplify Hosting', 'Cognito', 'AppSync', 'Lambda', 'DynamoDB', 'Step Functions', 'Amazon Location', 'Polly', 'S3'];
 
 export default function Home() {
@@ -29,14 +38,32 @@ export default function Home() {
         <p className="mt-3 text-sm text-slate-400">The replay needs no sign-in.</p>
       </section>
 
-      <section aria-label="How it works" className="grid gap-4 md:grid-cols-3">
-        {STEPS.map(([n, title, text]) => (
-          <article key={n} className="card-pad">
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-lamp-soft text-sm font-bold text-amber-700">{n}</span>
-            <h2 className="mt-3 section-title">{title}</h2>
-            <p className="mt-1 text-sm text-slate-600">{text}</p>
-          </article>
-        ))}
+      <section aria-labelledby="paths-h" className="space-y-3">
+        <h2 id="paths-h" className="section-title text-lg">What do you want to do?</h2>
+        <div className="grid gap-4 md:grid-cols-3">
+          {PATHS.map((p) => (
+            <Link key={p.href} href={p.href} className="card-pad group flex flex-col transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
+              <span className="text-2xl" aria-hidden="true">{p.icon}</span>
+              <span className="label mt-3">{p.who}</span>
+              <span className="mt-1 text-lg font-semibold text-ink">{p.title}</span>
+              <span className="mt-1 flex-1 text-sm text-slate-600">{p.text}</span>
+              <span className="mt-4 text-sm font-semibold text-ink group-hover:text-amber-700">{p.cta} →</span>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="how-h" className="space-y-3">
+        <h2 id="how-h" className="section-title text-lg">How Night Round works</h2>
+        <div className="grid gap-4 md:grid-cols-3">
+          {STEPS.map(([n, title, text]) => (
+            <article key={n} className="card-pad">
+              <span className="grid h-8 w-8 place-items-center rounded-full bg-lamp-soft text-sm font-bold text-amber-700">{n}</span>
+              <h3 className="mt-3 section-title">{title}</h3>
+              <p className="mt-1 text-sm text-slate-600">{text}</p>
+            </article>
+          ))}
+        </div>
       </section>
 
       <section className="card-pad flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -47,17 +74,6 @@ export default function Home() {
         <ul className="flex flex-1 flex-wrap gap-2">
           {AWS.map((s) => <li key={s} className="chip bg-slate-100 px-3 py-1 text-slate-700">{s}</li>)}
         </ul>
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2">
-        <Link href="/report" className="card-pad group transition hover:border-slate-300 hover:shadow-md">
-          <p className="section-title">Saw someone out in the cold? →</p>
-          <p className="mt-1 text-sm text-slate-600">Report where, who and how many in under a minute, then follow one status line.</p>
-        </Link>
-        <Link href="/replay" className="card-pad group transition hover:border-slate-300 hover:shadow-md">
-          <p className="section-title">Compare the whole night →</p>
-          <p className="mt-1 text-sm text-slate-600">Nearest van vs Night Round over 20 replayed nights, computed on AWS Lambda.</p>
-        </Link>
       </section>
     </div>
   );

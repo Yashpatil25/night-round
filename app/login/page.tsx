@@ -69,7 +69,10 @@ export default function Login() {
         <p className="kicker !text-amber-600">Night desk · van crews</p>
         <h1 className="page-title">Sign in</h1>
       </div>
-      <p className="text-sm text-slate-600">For the night desk and van crews. Accounts are made by the team; there is no sign-up.</p>
+      <p className="text-sm text-slate-600">
+        For the night desk and van crews. After signing in you go straight to your screen: the desk to the night desk, a crew to its van.
+        Accounts are made by the team; there is no sign-up.
+      </p>
       {newPassword === null ? (
         <>
           <label className="block space-y-1">
@@ -91,6 +94,10 @@ export default function Login() {
       <button className="btn-primary btn-lg w-full" disabled={busy}>
         {busy ? 'Signing in…' : 'Sign in'}
       </button>
+      <p className="text-center text-sm text-slate-500">
+        No account? You can still <Link className="font-semibold text-ink underline" href="/replay">replay a real night</Link> or{' '}
+        <Link className="font-semibold text-ink underline" href="/report">report someone</Link>.
+      </p>
     </form>
   );
 }

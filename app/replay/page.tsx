@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Shelter } from '@shared/types';
 import Compare from './_components/Compare';
 import Player from './_components/Player';
+import { HowTo } from '../components/Guide';
 import { DEFAULT_NIGHT, fixtureMode, listShelters, NIGHTS, ReplayError, SEEDS, simulateNight, type SimAnswer, type Strategy } from './_lib/api';
 
 const nightLabel = (d: string) => new Date(`${d}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -66,9 +67,12 @@ export default function Replay() {
         </div>
         {devFixture && <p className="mt-3 rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-sm text-fuchsia-100">Dev fixture mode: local files, not AWS. Never the submitted path.</p>}
         {!started && (
-          <button className="btn-accent btn-lg mt-6" onClick={() => load()}>
-            ▶ Replay a real night
-          </button>
+          <div className="mt-6 flex flex-wrap items-center gap-4">
+            <button className="btn-accent btn-lg" onClick={() => load()}>
+              ▶ Replay a real night
+            </button>
+            <span className="text-sm text-slate-400">Takes a few seconds · runs on AWS Lambda · no sign-in</span>
+          </div>
         )}
       </header>
 
@@ -103,6 +107,16 @@ export default function Replay() {
             </span>
           )}
         </div>
+      )}
+
+      {started && (
+        <HowTo title="How to watch this night">
+          <p><b>1. Press Play.</b> The night runs from 22:00 to 04:00, one night-minute per second at 60×. Drag the slider to jump.</p>
+          <p><b>2. It stops at key moments</b> (a repeat report, a van going silent, a bed released) and explains what happened and why. Press <b>Continue</b>.</p>
+          <p><b>3. Read the map:</b> coloured dots are people waiting (blue fine, amber not accepted yet, red stuck), green dots are shelters, pins are vans.</p>
+          <p><b>4. Want the big picture?</b> Open <b>Compare the whole night</b> to see Night Round against &ldquo;send the nearest van&rdquo; over 20 nights.</p>
+          <p className="text-slate-500">Change the night, the set of synthetic reports (seed) or the dispatch rule above: it replays straight away.</p>
+        </HowTo>
       )}
 
       {error && (
